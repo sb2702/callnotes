@@ -275,3 +275,16 @@ describe("mcp", () => {
     expect((await tool("transcript", {})).isError).toBe(true);
   });
 });
+
+test("silent audio fails once, with a clear error", async () => {
+  const silent: Ctx = { ...ctx, transcriber: { name: "silent", transcribe: async () => ({ segments: [], language: "" }) } };
+  const form = new FormData();
+  form.append("file", new File(["\0\0\0"], "silent.m4a", { type: "audio/mp4" }));
+  const r = await call("POST", "/calls/import", integration, form);
+  await runPending(silent);
+  const c = (await call("GET", `/calls/${r.body.id}`, integration)).body;
+  expect(c.status).toBe("failed");
+  expect(c.error).toBe("transcribe: transcription found no speech (is the recording silent?)");
+  const jobs = ctx.db.query<{ attempts: number }, [string]>("SELECT attempts FROM jobs WHERE call_id = ?").all(r.body.id);
+  expect(jobs).toEqual([{ attempts: 1 }]);
+});

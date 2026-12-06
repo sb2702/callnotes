@@ -84,6 +84,9 @@ interface JobRow {
 
 const MAX_ATTEMPTS = 3;
 
+/** An error retrying won't fix (e.g. silent audio). */
+export class PermanentError extends Error {}
+
 /** Runs one ready job. Returns false when there was none. */
 export async function runOne(ctx: Ctx): Promise<boolean> {
   const { db } = ctx;
@@ -104,7 +107,7 @@ export async function runOne(ctx: Ctx): Promise<boolean> {
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     const attempts = job.attempts + 1;
-    if (attempts < MAX_ATTEMPTS && getCall(db, job.call_id)) {
+    if (attempts < MAX_ATTEMPTS && !(e instanceof PermanentError) && getCall(db, job.call_id)) {
       const retryAt = new Date(Date.now() + 30_000 * attempts * attempts).toISOString();
       db.query("UPDATE jobs SET status = 'queued', run_after = ?, error = ?, updated_at = ? WHERE id = ?").run(
         retryAt,
@@ -198,6 +201,7 @@ export async function transcribeCall(ctx: Ctx, callId: string) {
       }
     }
   }
+  if (segments.length === 0) throw new PermanentError("transcription found no speech (is the recording silent?)");
   segments.sort((a, b) => (a.start ?? 0) - (b.start ?? 0));
   saveSegments(db, callId, segments);
   const duration = segments.reduce((mx, s) => Math.max(mx, s.end ?? 0), 0) || null;
@@ -309,7 +313,7 @@ export async function summarizeCall(ctx: Ctx, callId: string) {
   if (!call) return;
   setStatus(db, callId, "summarizing");
   const segments = getSegments(db, callId);
-  if (segments.length === 0) throw new Error("no transcript");
+  if (segments.length === 0) throw new PermanentError("no transcript");
   const summary: Summary = await summarizer.summarize(SYSTEM_PROMPT, buildPrompt(db, call, segments));
 
   db.transaction(() => {
