@@ -4,8 +4,7 @@ Record customer calls, get transcripts and summaries written against your resear
 own tools or an agent.
 
 Self-hosted, one deployment per organization: bring your own transcription and LLM keys and an S3-compatible bucket.
-Design: [DESIGN.md](DESIGN.md). Status: the server (API, import, transcribe, summarize, backups) works; MCP and the
-Chrome extension are next.
+Design: [DESIGN.md](DESIGN.md). Status: the server (API, MCP, import, transcribe, summarize, backups) works; the Chrome extension is next.
 
 ## Deploy
 1. A small VM (a $6–12 droplet is enough) with Docker. Point a DNS A record at it; open only ports 80 and 443.
@@ -39,6 +38,12 @@ campaigns, upload and edit its own calls).
 
 Example backfill: `curl -H "Authorization: Bearer $KEY" -F campaign_id=cmp_… -F interviewee="Ada" -F occurred_at=2026-11-17 -F file=@call.m4a https://research.example.com/calls/import`.
 Large videos: extract the audio first (`ffmpeg -i call.mp4 -vn -c:a copy call.m4a`).
+
+## MCP
+`POST /mcp` (Streamable HTTP, an integration or admin key as the Bearer token). Tools: `campaigns`, `calls`,
+`call_summary`, `campaign_summaries` (every summary in a campaign, for synthesis), `transcript` (with `query` or
+`from`/`to`), `search`, `add_note`. Claude Code:
+`claude mcp add --transport http callnotes https://research.example.com/mcp --header "Authorization: Bearer $KEY"`.
 
 ## Develop
 `cd server && bun install && bun test`. Run locally: `STORAGE=local bun src/index.ts`.

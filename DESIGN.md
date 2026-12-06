@@ -1,6 +1,6 @@
 # callnotes: design
 
-_2026-12-06. Step 1 (server) built; MCP, extension and UI not yet._
+_2026-12-06. Server and MCP built and deployed for Katana; extension and UI not yet._
 
 ## Why
 Customer discovery means many calls, then hours of re-listening and note-taking. callnotes does the manual part: a call
@@ -69,8 +69,10 @@ Key scopes: **admin** everything incl. keys; **integration** everything except k
 **recorder** list projects/campaigns, create and upload calls, edit its own calls.
 
 ## MCP (`/mcp`, same keys)
-`projects()`, `campaigns(project?)`, `calls(campaign)` (date, interviewee, one-line summary, score),
-`summary(call)`, `transcript(call, query?)`, `search(text, campaign?)`, `add_note(call, text)`.
+`campaigns(project?)`, `calls(campaign?)` (date, interviewee, verdict, one-line summary), `call_summary(call)`,
+`campaign_summaries(campaign)` (all summaries in one document, for synthesis), `transcript(call, query?, from?, to?)`,
+`search(text, campaign?)`, `add_note(call, text)`. Stateless Streamable HTTP with JSON responses; each tool calls the
+REST API with the caller's key.
 
 ## Chrome extension
 Grown from an existing personal recorder (MV3, tabCapture + offscreen MediaRecorder, `them`/`me` tracks as Opus WebM,
@@ -105,7 +107,7 @@ campaign context, keys.
 
 ## Order of work
 1. ✅ Server: data model, import endpoint, transcribe + summarize, API, keys, Litestream backups. Backfill old calls through `/calls/import`.
-   Not yet verified against the live ElevenLabs/Deepgram APIs (no keys at build time); the Anthropic summary is.
-2. MCP.
+   ElevenLabs + Claude verified on a real 30-minute call; Deepgram not yet.
+2. ✅ MCP.
 3. Extension: servers, campaign picker, chunked upload.
 4. Built-in UI.

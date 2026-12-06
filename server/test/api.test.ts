@@ -218,3 +218,60 @@ test("parseTranscript formats", () => {
     { start: null, end: null, speaker: "Bob", text: "yes" },
   ]);
 });
+
+describe("mcp", () => {
+  const rpc = async (key: string, method: string, params?: unknown, id: number | null = 1) => {
+    const res = await app(
+      new Request("http://x/mcp", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+        body: JSON.stringify(id === null ? { jsonrpc: "2.0", method, params } : { jsonrpc: "2.0", id, method, params }),
+      }),
+    );
+    return { status: res.status, body: res.status === 202 ? null : await res.json() };
+  };
+  const tool = async (name: string, args: unknown = {}) => {
+    const r = await rpc(integration, "tools/call", { name, arguments: args });
+    return { text: r.body.result.content[0].text as string, isError: !!r.body.result.isError };
+  };
+
+  test("handshake, auth, tools/list", async () => {
+    expect((await rpc("", "initialize")).status).toBe(401);
+    expect((await rpc(recorder, "initialize")).status).toBe(403);
+    const init = await rpc(integration, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } });
+    expect(init.body.result.protocolVersion).toBe("2025-06-18");
+    expect(init.body.result.instructions).toContain("campaign_summaries");
+    expect((await rpc(integration, "notifications/initialized", undefined, null)).status).toBe(202);
+    const names = (await rpc(integration, "tools/list")).body.result.tools.map((t: { name: string }) => t.name);
+    expect(names).toEqual(["campaigns", "calls", "call_summary", "campaign_summaries", "transcript", "search", "add_note"]);
+    expect((await rpc(integration, "nope")).body.error.code).toBe(-32601);
+  });
+
+  test("tools return readable text", async () => {
+    const camps = await tool("campaigns");
+    expect(camps.text).toContain(`## Customer discovery (campaign_id ${campaignId})`);
+    expect(camps.text).toContain("≥4 of 10 teams fit");
+
+    const calls = await tool("calls", { campaign_id: campaignId });
+    const callId = /call_id (call_\S+)\n  Fake summary/.exec(calls.text)![1];
+    expect(calls.text).toContain("Fake summary.");
+
+    const one = await tool("call_summary", { call_id: callId });
+    expect(one.text).toContain("**Success test:** fits");
+    expect(one.text).toContain('- "it hurts" (them, 0:06)');
+
+    const all = await tool("campaign_summaries", { campaign_id: campaignId });
+    expect(all.text).toContain("## Verdicts so far");
+
+    const tr = await tool("transcript", { call_id: callId, query: "GPUs", context: 0 });
+    expect(tr.text).toContain("GPUs");
+
+    expect((await tool("search", { text: "GPUs" })).text).toContain(callId);
+    expect((await tool("add_note", { call_id: callId, text: "hello" })).text).toContain("Note added");
+    expect((await tool("call_summary", { call_id: callId })).text).toContain("Note (gtm");
+
+    const missing = await tool("call_summary", { call_id: "call_nope" });
+    expect(missing).toEqual({ text: "call not found", isError: true });
+    expect((await tool("transcript", {})).isError).toBe(true);
+  });
+});

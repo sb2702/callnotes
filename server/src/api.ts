@@ -3,6 +3,7 @@ import type { Database } from "bun:sqlite";
 import { authenticate, createKey, listKeys, revokeKey, type KeyRow, type Scope } from "./auth";
 import { config } from "./config";
 import { newId, now } from "./db";
+import { makeMcp } from "./mcp";
 import { enqueue, getCall, getSegments, saveSegments, type CallRow, type Ctx } from "./pipeline";
 import type { Segment } from "./providers/transcribe";
 
@@ -265,11 +266,11 @@ export function makeApp(ctx: Ctx) {
     const media = db
       .query("SELECT track, content_type, bytes, complete FROM media WHERE call_id = ? ORDER BY track")
       .all(call.id);
-    const notes = db.query("SELECT id, text, author, created_at FROM call_notes WHERE call_id = ? ORDER BY id").all(call.id);
+    const callNotes = db.query("SELECT id, text, author, created_at FROM call_notes WHERE call_id = ? ORDER BY id").all(call.id);
     const campaign = call.campaign_id
       ? db.query("SELECT c.id, c.name, p.id AS project_id, p.name AS project_name FROM campaigns c JOIN projects p ON p.id = c.project_id WHERE c.id = ?").get(call.campaign_id)
       : null;
-    return json({ ...call, campaign, media, notes, summary: latestSummary(call.id) });
+    return json({ ...call, campaign, media, call_notes: callNotes, summary: latestSummary(call.id) });
   });
 
   route("PATCH", "/calls/:id", ALL, async (req, p, key) => {
@@ -557,10 +558,13 @@ export function makeApp(ctx: Ctx) {
   });
   route("GET", "/me", ALL, (_r, _p, key) => json(key));
 
-  return async function handle(req: Request): Promise<Response> {
+  const mcp = makeMcp((req) => handle(req));
+  return handle;
+  async function handle(req: Request): Promise<Response> {
     const url = new URL(req.url);
     const path = url.pathname.replace(/^\/api(?=\/)/, ""); // /api/... and /... both work
     if (path === "/health") return json({ ok: true });
+    if (path === "/mcp" && req.method !== "OPTIONS") return withCors(await mcp(req));
     if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
     try {
       const matches = routes.filter((r) => r.re.test(path));
@@ -581,7 +585,7 @@ export function makeApp(ctx: Ctx) {
       console.error(e);
       return withCors(json({ error: "internal error" }, 500));
     }
-  };
+  }
 }
 
 // The extension calls from a chrome-extension:// origin; keys, not cookies, authorize requests.
