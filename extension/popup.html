@@ -1,0 +1,52 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+  body { font: 13px system-ui, sans-serif; width: 300px; margin: 0; padding: 12px 14px; color: #202124; }
+  h1 { font-size: 14px; margin: 0 0 10px; }
+  label { display: block; margin: 8px 0 2px; color: #5f6368; font-size: 12px; }
+  select, input, textarea { width: 100%; box-sizing: border-box; font: inherit; padding: 5px 6px; border: 1px solid #dadce0; border-radius: 4px; }
+  textarea { height: 44px; resize: vertical; }
+  button { font: inherit; padding: 7px 12px; border: 0; border-radius: 4px; cursor: pointer; }
+  .primary { background: #d93025; color: #fff; width: 100%; margin-top: 12px; font-weight: 600; }
+  .secondary { background: #f1f3f4; color: #202124; }
+  .row { display: flex; gap: 6px; margin-top: 8px; }
+  .msg { margin-top: 8px; color: #5f6368; }
+  .err { color: #c5221f; }
+  .up { border-top: 1px solid #eee; margin-top: 10px; padding-top: 8px; font-size: 12px; }
+  a { color: #1a73e8; }
+  [hidden] { display: none !important; }
+</style>
+<h1 id="heading">callnotes</h1>
+
+<div id="idle">
+  <label for="server">Save to</label>
+  <select id="server"></select>
+  <div id="remote">
+    <label for="campaign">Campaign</label>
+    <select id="campaign"></select>
+    <label for="interviewee">Talking with</label>
+    <input id="interviewee" placeholder="Name, company (optional)">
+    <label for="notes">Note</label>
+    <textarea id="notes" placeholder="Optional context for the summary"></textarea>
+  </div>
+  <button id="record" class="primary">Record this tab</button>
+</div>
+
+<div id="live" hidden>
+  <div id="liveinfo"></div>
+  <div id="liveremote">
+    <label for="lcampaign">Campaign</label>
+    <select id="lcampaign"></select>
+    <label for="linterviewee">Talking with</label>
+    <input id="linterviewee">
+    <label for="lnotes">Note</label>
+    <textarea id="lnotes"></textarea>
+    <div class="row"><button id="save" class="secondary">Save changes</button></div>
+  </div>
+  <button id="stop" class="primary">Stop recording</button>
+</div>
+
+<div id="msg" class="msg"></div>
+<div id="uploads"></div>
+<div class="msg"><a href="options.html" target="_blank">Settings</a></div>
+<script src="popup.js"></script>

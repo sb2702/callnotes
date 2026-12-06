@@ -1,0 +1,7 @@
+<!doctype html><title>fake call</title>
+<p>Fake call: 440 Hz tone</p>
+<script>
+const ctx = new AudioContext(); const o = ctx.createOscillator(); const g = ctx.createGain();
+o.frequency.value = 440; g.gain.value = 0.3; o.connect(g).connect(ctx.destination); o.start();
+setInterval(() => document.title = 'fake call ' + ctx.state, 1000);
+</script>

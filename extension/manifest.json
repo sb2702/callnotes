@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "callnotes recorder",
+  "version": "0.2.0",
+  "description": "Records a call tab and your mic, and uploads them to your callnotes server (or saves them locally).",
+  "action": { "default_title": "callnotes", "default_popup": "popup.html" },
+  "background": { "service_worker": "bg.js" },
+  "options_page": "options.html",
+  "permissions": ["tabCapture", "offscreen", "downloads", "storage", "activeTab"]
+}

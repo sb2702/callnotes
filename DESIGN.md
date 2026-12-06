@@ -1,6 +1,6 @@
 # callnotes: design
 
-_2026-12-06. Server and MCP built and deployed for Katana; extension and UI not yet._
+_2026-12-06. Server, MCP and extension built; server deployed for Katana. Built-in UI not yet._
 
 ## Why
 Customer discovery means many calls, then hours of re-listening and note-taking. callnotes does the manual part: a call
@@ -109,5 +109,5 @@ campaign context, keys.
 1. ✅ Server: data model, import endpoint, transcribe + summarize, API, keys, Litestream backups. Backfill old calls through `/calls/import`.
    ElevenLabs + Claude verified on a real 30-minute call; Deepgram not yet.
 2. ✅ MCP.
-3. Extension: servers, campaign picker, chunked upload.
+3. ✅ Extension: servers, campaign picker, upload during the call, crash/offline recovery (`extension/`).
 4. Built-in UI.

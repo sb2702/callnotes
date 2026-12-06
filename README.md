@@ -4,7 +4,8 @@ Record customer calls, get transcripts and summaries written against your resear
 own tools or an agent.
 
 Self-hosted, one deployment per organization: bring your own transcription and LLM keys and an S3-compatible bucket.
-Design: [DESIGN.md](DESIGN.md). Status: the server (API, MCP, import, transcribe, summarize, backups) works; the Chrome extension is next.
+Design: [DESIGN.md](DESIGN.md). Status: the server (API, MCP, import, transcribe, summarize, backups) and the Chrome extension
+([extension/](extension/README.md)) work.
 
 ## Deploy
 1. A small VM (a $6–12 droplet is enough) with Docker. Point a DNS A record at it; open only ports 80 and 443.
