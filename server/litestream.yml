@@ -1,0 +1,12 @@
+# Continuous SQLite backup to the same S3-compatible bucket as the media. Env vars are expanded by Litestream.
+dbs:
+  - path: ${DB_PATH}
+    replicas:
+      - type: s3
+        bucket: ${S3_BUCKET}
+        path: ${S3_PREFIX_DB}
+        endpoint: ${S3_ENDPOINT}
+        region: ${S3_REGION}
+        access-key-id: ${S3_ACCESS_KEY_ID}
+        secret-access-key: ${S3_SECRET_ACCESS_KEY}
+        retention: 720h

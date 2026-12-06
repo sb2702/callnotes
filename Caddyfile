@@ -1,0 +1,12 @@
+{$DOMAIN} {
+	encode gzip
+	request_body {
+		max_size 600MB
+	}
+	reverse_proxy server:8080 {
+		transport http {
+			read_timeout 10m
+			write_timeout 10m
+		}
+	}
+}

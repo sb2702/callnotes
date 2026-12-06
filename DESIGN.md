@@ -1,6 +1,6 @@
 # callnotes: design
 
-_Draft, 2026-12-06. Nothing built yet._
+_2026-12-06. Step 1 (server) built; MCP, extension and UI not yet._
 
 ## Why
 Customer discovery means many calls, then hours of re-listening and note-taking. callnotes does the manual part: a call
@@ -104,7 +104,8 @@ campaign context, keys.
 - Project/campaign context: edited here only, or also pushed from an organization's own tooling (API supports both).
 
 ## Order of work
-1. Server: data model, import endpoint, transcribe + summarize, API, keys. Backfill old calls through `/calls/import`.
+1. ✅ Server: data model, import endpoint, transcribe + summarize, API, keys, Litestream backups. Backfill old calls through `/calls/import`.
+   Not yet verified against the live ElevenLabs/Deepgram APIs (no keys at build time); the Anthropic summary is.
 2. MCP.
 3. Extension: servers, campaign picker, chunked upload.
 4. Built-in UI.

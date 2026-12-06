@@ -1,0 +1,126 @@
+import { Database } from "bun:sqlite";
+import { mkdirSync } from "node:fs";
+import { dirname } from "node:path";
+import { config } from "./config";
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS projects (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  context TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS campaigns (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id),
+  name TEXT NOT NULL,
+  goals TEXT NOT NULL DEFAULT '',
+  template TEXT NOT NULL DEFAULT '',
+  success_test TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'active',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS calls (
+  id TEXT PRIMARY KEY,
+  campaign_id TEXT REFERENCES campaigns(id),
+  suggested_campaign_id TEXT REFERENCES campaigns(id),
+  title TEXT NOT NULL DEFAULT '',
+  interviewee TEXT NOT NULL DEFAULT '',
+  company TEXT NOT NULL DEFAULT '',
+  interviewer TEXT NOT NULL DEFAULT '',
+  occurred_at TEXT NOT NULL,
+  source TEXT NOT NULL,
+  input TEXT NOT NULL,
+  notes TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL,
+  error TEXT NOT NULL DEFAULT '',
+  user_speaker TEXT NOT NULL DEFAULT '',
+  language TEXT NOT NULL DEFAULT '',
+  duration_s REAL,
+  created_by_key TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS calls_campaign ON calls(campaign_id, occurred_at);
+CREATE TABLE IF NOT EXISTS media (
+  call_id TEXT NOT NULL REFERENCES calls(id) ON DELETE CASCADE,
+  track TEXT NOT NULL,
+  storage_key TEXT NOT NULL DEFAULT '',
+  content_type TEXT NOT NULL DEFAULT '',
+  bytes INTEGER NOT NULL DEFAULT 0,
+  complete INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (call_id, track)
+);
+CREATE TABLE IF NOT EXISTS media_chunks (
+  call_id TEXT NOT NULL REFERENCES calls(id) ON DELETE CASCADE,
+  track TEXT NOT NULL,
+  n INTEGER NOT NULL,
+  bytes INTEGER NOT NULL,
+  PRIMARY KEY (call_id, track, n)
+);
+CREATE TABLE IF NOT EXISTS segments (
+  call_id TEXT NOT NULL REFERENCES calls(id) ON DELETE CASCADE,
+  idx INTEGER NOT NULL,
+  start REAL,
+  end REAL,
+  speaker TEXT NOT NULL DEFAULT '',
+  text TEXT NOT NULL,
+  PRIMARY KEY (call_id, idx)
+);
+CREATE VIRTUAL TABLE IF NOT EXISTS segments_fts USING fts5(text, call_id UNINDEXED, idx UNINDEXED);
+CREATE TABLE IF NOT EXISTS summaries (
+  call_id TEXT NOT NULL REFERENCES calls(id) ON DELETE CASCADE,
+  version INTEGER NOT NULL,
+  model TEXT NOT NULL,
+  campaign_id TEXT,
+  data TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (call_id, version)
+);
+CREATE TABLE IF NOT EXISTS call_notes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  call_id TEXT NOT NULL REFERENCES calls(id) ON DELETE CASCADE,
+  text TEXT NOT NULL,
+  author TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS keys (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  scope TEXT NOT NULL,
+  hash TEXT NOT NULL UNIQUE,
+  prefix TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  last_used_at TEXT,
+  revoked_at TEXT
+);
+CREATE TABLE IF NOT EXISTS jobs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  call_id TEXT NOT NULL REFERENCES calls(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'queued',
+  attempts INTEGER NOT NULL DEFAULT 0,
+  run_after TEXT NOT NULL,
+  error TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS jobs_ready ON jobs(status, run_after);
+`;
+
+export function openDb(path = config.dbPath): Database {
+  if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
+  const db = new Database(path, { create: true, strict: true });
+  db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;");
+  db.exec(SCHEMA);
+  return db;
+}
+
+export const now = () => new Date().toISOString();
+
+export function newId(prefix: string): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(9));
+  return `${prefix}_${Buffer.from(bytes).toString("base64url")}`;
+}
