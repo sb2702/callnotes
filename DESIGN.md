@@ -46,6 +46,14 @@ not a platform.
 
 Jobs run in-process from a SQLite-backed queue; failed steps can be retried from the API.
 
+## Stack
+- **Bun + TypeScript.** Runs TypeScript directly (no build step), built-in HTTP server and SQLite, one small image.
+  The extension stays plain JS.
+- **SQLite** (`bun:sqlite`, WAL mode) on the VM disk. Transcript search via SQLite FTS5.
+- **Litestream** in the same container streams the database continuously to the bucket (point-in-time restore,
+  works with any S3-compatible store). Restore on a fresh VM = `litestream restore`, then start.
+- **Caddy** for TLS. Docker compose with two services: `server` (Bun + Litestream) and `caddy`.
+
 ## API (REST, JSON, `Authorization: Bearer <key>`)
 - `GET/POST/PATCH /projects`, `/campaigns` (`?project=`)
 - `GET /calls?campaign=&project=&status=&since=`; `GET/PATCH/DELETE /calls/:id` (retag, edit interviewee/notes)
@@ -88,13 +96,12 @@ campaign context, keys.
 
 `.env`: `DOMAIN`, `TRANSCRIBE_PROVIDER` + key, `LLM_PROVIDER` + key + model, `S3_ENDPOINT`, `S3_BUCKET`, `S3_KEY`,
 `S3_SECRET` (AWS S3, DigitalOcean Spaces, Cloudflare R2, GCS interop; or `STORAGE=local`), `WEBHOOK_URL`
-(optional). SQLite lives on the VM disk and is backed up to the bucket.
+(optional). SQLite lives on the VM disk; Litestream replicates it to the bucket.
 
 ## Open questions
 - Users per instance: personal recorder keys are enough for a few people; real sign-in only if that grows.
 - Audio retention: keep, or delete N days after transcription and keep text only.
 - Project/campaign context: edited here only, or also pushed from an organization's own tooling (API supports both).
-- Stack: language and framework not chosen yet.
 
 ## Order of work
 1. Server: data model, import endpoint, transcribe + summarize, API, keys. Backfill old calls through `/calls/import`.
