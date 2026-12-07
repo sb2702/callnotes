@@ -6,6 +6,7 @@ import { join, normalize } from "node:path";
 import { config } from "./config";
 import { newId, now } from "./db";
 import { makeMcp } from "./mcp";
+import { getGrant, handleOAuth, keyForAccessToken, listGrants, revokeGrant } from "./oauth";
 import { enqueue, getCall, getSegments, saveSegments, type CallRow, type Ctx } from "./pipeline";
 import type { Segment } from "./providers/transcribe";
 
@@ -580,7 +581,25 @@ export function makeApp(ctx: Ctx) {
     return json({ deleted: p.id });
   });
 
-  const mcp = makeMcp((req) => handle(req));
+  // Connected apps (OAuth grants): a person sees and revokes their own; an admin sees and revokes anyone's.
+  route("GET", "/oauth/grants", READERS, (_r, _p, key, url) =>
+    json(listGrants(db, key.scope === "admin" && url.searchParams.get("all") === "true" ? undefined : key.id)),
+  );
+  route("DELETE", "/oauth/grants/:id", READERS, (_r, p, key) => {
+    const g = getGrant(db, p.id);
+    if (!g || (g.key_id !== key.id && key.scope !== "admin")) throw notFound("connection not found");
+    revokeGrant(db, g.id);
+    return json({ revoked: g.id });
+  });
+
+  // MCP tools call the REST API with the caller's credentials. Only these internal requests may carry an OAuth access
+  // token: tokens are issued for the /mcp resource (RFC 8707), so the REST API itself refuses them.
+  const internal = new WeakSet<Request>();
+  const authenticateAny = (req: Request) => authenticate(db, req) ?? (internal.has(req) ? keyForAccessToken(db, req) : null);
+  const mcp = makeMcp((req) => {
+    internal.add(req);
+    return handle(req);
+  });
 
   // ---------- public: org info, invites, dashboard, extension zip ----------
   function info() {
@@ -607,6 +626,8 @@ export function makeApp(ctx: Ctx) {
     const path = url.pathname.replace(/^\/api(?=\/)/, ""); // /api/... and /... both work
     if (path === "/health") return json({ ok: true });
     if (path === "/info") return withCors(json(info()));
+    const oauth = await handleOAuth(db, req, path, (r) => authenticate(db, r));
+    if (oauth) return oauth;
     const inviteMatch = /^\/invites\/([\w-]+)\/(accept|peek)$/.exec(path);
     if (inviteMatch && req.method === "POST") return withCors(invitePublic(inviteMatch[1], inviteMatch[2]));
     if (req.method === "GET") {
@@ -620,7 +641,7 @@ export function makeApp(ctx: Ctx) {
       if (!matches.length) throw notFound();
       const r = matches.find((m) => m.method === req.method);
       if (!r) throw new HttpError(405, "method not allowed");
-      const key = authenticate(db, req);
+      const key = authenticateAny(req);
       if (!key) throw new HttpError(401, "missing or invalid API key");
       if (!r.scopes.includes(key.scope)) throw new HttpError(403, `needs a ${r.scopes.join(" or ")} key`);
       const m = r.re.exec(path)!;
@@ -687,7 +708,8 @@ function extensionZip(): string | null {
 const CORS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
-  "Access-Control-Allow-Headers": "Authorization, Content-Type",
+  "Access-Control-Allow-Headers": "Authorization, Content-Type, MCP-Protocol-Version",
+  "Access-Control-Expose-Headers": "WWW-Authenticate",
 };
 const withCors = (res: Response) => {
   for (const [k, v] of Object.entries(CORS)) res.headers.set(k, v);

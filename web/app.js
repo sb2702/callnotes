@@ -143,7 +143,36 @@ function connectPage(fresh = false) {
       ${copyBlock(mcp)}
       <p class="small muted">Other MCP clients: Streamable HTTP at <code>${esc(origin)}/mcp</code> with the header <code>Authorization: Bearer &lt;your key&gt;</code>.</p>`}
     </article>
+    ${me.scope === "recorder" ? "" : `<article>
+      <header><strong>Claude on the web</strong> (and the Claude desktop and mobile apps) · a connector that signs in as you</header>
+      <ol>
+        <li>In Claude open <em>Settings → Connectors → Add custom connector</em>, name it ${esc(info.org)}, and paste this URL:</li>
+      </ol>
+      ${copyBlock(`${origin}/mcp`)}
+      <ol start="2"><li>Click <em>Connect</em>; this site asks you to allow Claude, then sends you back.</li></ol>
+      <p class="small muted">Other apps that sign in with OAuth use the same URL.</p>
+    </article>
+    <article><header><strong>Connected apps</strong></header><div id="grants" class="small muted">Loading…</div></article>`}
     <details><summary class="muted">Your key</summary>${copyBlock(key)}<p class="small muted">${esc(me.name)} · ${esc(me.scope)}</p></details>`);
+  if (me.scope !== "recorder") grantsTable("grants", "/oauth/grants", false);
+}
+
+/** Apps connected over OAuth, with Revoke. On the Team page (all = true) an admin sees everyone's. */
+async function grantsTable(id, path, all) {
+  const box = document.getElementById(id);
+  const grants = await api(path).catch(() => []);
+  if (!box) return;
+  if (!grants.length) { box.textContent = "No apps connected."; return; }
+  box.classList.remove("muted");
+  box.innerHTML = `<table><tbody>${grants.map((g) => `<tr><td><strong>${esc(g.client_name)}</strong> <span class="muted">${esc(g.client_host)}</span></td>
+    ${all ? `<td>${esc(g.person)}</td>` : ""}<td class="muted">connected ${esc(day(g.created_at))} · used ${esc(day(g.last_used_at) || "never")}</td>
+    <td><a href="#" data-revoke-grant="${esc(g.id)}" class="secondary">Revoke</a></td></tr>`).join("")}</tbody></table>`;
+  box.querySelectorAll("[data-revoke-grant]").forEach((el) => (el.onclick = async (e) => {
+    e.preventDefault();
+    if (!confirm("Disconnect this app? It stops working until someone connects it again.")) return;
+    await api(`/oauth/grants/${el.dataset.revokeGrant}`, { method: "DELETE" });
+    grantsTable(id, path, all);
+  }));
 }
 
 // ---------- campaigns ----------
@@ -398,7 +427,10 @@ async function teamPage() {
       ${keys.map((k) => `<tr><td>${esc(k.name)}${k.id === me.id ? ' <span class="muted small">(you)</span>' : ""}</td><td>${badge(k.scope)}</td>
         <td class="small">${esc(day(k.created_at))}</td><td class="small">${esc(day(k.last_used_at) || "never")}</td>
         <td>${k.revoked_at ? '<span class="muted small">revoked</span>' : k.id === me.id ? "" : `<a href="#" data-revoke="${esc(k.id)}" class="small secondary">Revoke</a>`}</td></tr>`).join("")}
-    </tbody></table>`);
+    </tbody></table>
+    <h4>Connected apps</h4><p class="small muted">Apps people connected by signing in (such as Claude on the web). Revoking a person also disconnects their apps.</p>
+    <div id="allgrants" class="small muted">Loading…</div>`);
+  grantsTable("allgrants", "/oauth/grants?all=true", true);
   document.getElementById("inv").onsubmit = async (e) => {
     e.preventDefault();
     const r = await api("/invites", { method: "POST", body: { name: e.target.name.value, scope: e.target.scope.value } });
@@ -407,7 +439,7 @@ async function teamPage() {
   };
   $main.querySelectorAll("[data-revoke]").forEach((el) => (el.onclick = async (e) => {
     e.preventDefault();
-    if (!confirm("Revoke this key? Its extension and Claude setup stop working; its calls stay.")) return;
+    if (!confirm("Revoke this key? Its extension, Claude setup and connected apps stop working; its calls stay.")) return;
     await api(`/keys/${el.dataset.revoke}`, { method: "DELETE" }); route();
   }));
   $main.querySelectorAll("[data-del-inv]").forEach((el) => (el.onclick = async (e) => {

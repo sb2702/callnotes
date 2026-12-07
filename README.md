@@ -10,7 +10,8 @@ over a REST API and MCP.
   test and summary template. Each summary covers pains, workarounds, requests, verbatim quotes with timestamps,
   willingness to pay, follow-ups, a verdict against the success test and what the call didn't answer.
 - **Team setup in a link.** Admins invite people from the dashboard; the invite link signs them in and gives them
-  copy-paste setup for the extension and Claude (MCP). Roles: admin, member, integration (apps).
+  copy-paste setup for the extension and Claude (MCP): Claude Code with a key, Claude on the web as a custom
+  connector that signs in. Roles: admin, member, integration (apps).
 - **Dashboard** at `/app`: campaigns and goals, calls with summary, transcript search and audio, team.
 - **Chrome extension.** Records the call tab and your mic as two tracks (so speakers are known without diarization) and
   uploads while you talk; survives network drops and crashes.
@@ -43,7 +44,10 @@ reads everything, edits campaigns, changes only their own calls), `recorder` (up
 | `GET/POST /keys`, `DELETE /keys/:id`, `GET /me` | Keys (admin only), and who a key belongs to |
 | `GET/POST /invites`, `DELETE /invites/:id` | Invites (admin). `POST /invites/:token/peek` and `/accept` need no key |
 | `GET /info`, `GET /extension.zip`, `/app`, `/join/:token` | Public: org name and versions, the extension, the dashboard |
-| `POST /mcp` | MCP (Streamable HTTP); integration or admin key |
+| `POST /mcp` | MCP (Streamable HTTP): a member, admin or integration key, or an OAuth access token |
+| `GET /.well-known/oauth-protected-resource[/mcp]`, `GET /.well-known/oauth-authorization-server` | OAuth metadata for MCP clients (Claude on the web) |
+| `GET /authorize`, `POST /token`, `POST /register` | OAuth 2.1: consent page, tokens (PKCE S256, rotated refresh tokens), dynamic client registration. Client ID metadata documents work too |
+| `GET /oauth/grants` (`?all=true` admin), `DELETE /oauth/grants/:id` | Apps connected over OAuth: your own, or everyone's for an admin |
 
 ## Develop
 `cd server && bun install && bun test`. Locally: `STORAGE=local TRANSCRIBE_PROVIDER=fake LLM_PROVIDER=fake bun src/index.ts`.

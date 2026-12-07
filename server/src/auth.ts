@@ -16,7 +16,7 @@ export interface KeyRow {
   revoked_at: string | null;
 }
 
-const sha256 = (s: string) => new Bun.CryptoHasher("sha256").update(s).digest("hex");
+export const sha256 = (s: string) => new Bun.CryptoHasher("sha256").update(s).digest("hex");
 
 /** Creates a key and returns the secret once; only its hash is stored. */
 export function createKey(db: Database, name: string, scope: Scope): { key: KeyRow; secret: string } {

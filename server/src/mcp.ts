@@ -1,6 +1,8 @@
 // MCP endpoint (Streamable HTTP, stateless, JSON responses) at /mcp.
 // Each tool calls the REST API internally with the caller's own key, so scopes and rules are the same as the API's.
 
+import { challenge } from "./oauth";
+
 type Api = (req: Request) => Promise<Response>;
 type Args = Record<string, unknown>;
 
@@ -271,9 +273,14 @@ export function makeMcp(api: Api) {
   return async function handleMcp(req: Request): Promise<Response> {
     if (req.method !== "POST") return new Response("MCP endpoint: POST JSON-RPC here.", { status: 405, headers: { Allow: "POST" } });
     const auth = req.headers.get("authorization") ?? "";
-    // Check the key once up front so unauthenticated clients get a plain 401.
+    // Check the key or access token once up front. A 401 points OAuth clients at the protected-resource metadata
+    // (RFC 9728), which is how Claude on the web finds where to sign in; an expired token makes it refresh.
     const me = await api(new Request("http://internal/me", { headers: { Authorization: auth } }));
-    if (me.status === 401) return Response.json({ error: "missing or invalid API key" }, { status: 401, headers: { "WWW-Authenticate": "Bearer" } });
+    if (me.status === 401)
+      return Response.json(
+        { error: auth ? "invalid_token" : "missing API key or access token" },
+        { status: 401, headers: { "WWW-Authenticate": challenge(auth ? "invalid_token" : undefined) } },
+      );
     const key = await me.json();
     if (key.scope === "recorder") return Response.json({ error: "MCP needs an integration or admin key" }, { status: 403 });
 
