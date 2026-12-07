@@ -214,13 +214,20 @@ describe("authorization code flow", () => {
 });
 
 describe("refresh and revocation", () => {
-  test("refresh rotates; a reused refresh token ends the connection", async () => {
+  test("refresh rotates; a reused refresh token ends the connection (after a short grace period)", async () => {
     const t = await connect(member.secret);
     const r1 = (await (await refresh(t.clientId, t.refresh_token)).json()) as any;
     expect(r1.access_token).toStartWith("cna_");
     expect(r1.refresh_token).not.toBe(t.refresh_token);
     expect((await rpc(r1.access_token, "tools/list")).status).toBe(200);
 
+    // An immediate reuse (a client retry) is refused but keeps the connection.
+    const retry = await refresh(t.clientId, t.refresh_token);
+    expect(((await retry.json()) as any).error).toBe("invalid_grant");
+    expect((await rpc(r1.access_token, "tools/list")).status).toBe(200);
+
+    // A reuse after the grace period means the token leaked: the connection ends.
+    ctx.db.query("UPDATE oauth_tokens SET used_at = ? WHERE used_at IS NOT NULL").run(new Date(Date.now() - 60_000).toISOString());
     const reuse = await refresh(t.clientId, t.refresh_token);
     expect(((await reuse.json()) as any).error).toBe("invalid_grant");
     expect((await rpc(r1.access_token, "tools/list")).status).toBe(401);

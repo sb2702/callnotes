@@ -15,6 +15,7 @@ import { newId, now } from "./db";
 export const ACCESS_TTL_S = 3600;
 const REFRESH_TTL_S = 30 * 86400;
 const CODE_TTL_S = 120;
+const REFRESH_REUSE_GRACE_MS = 30_000;
 const CIMD_TTL_MS = 3600_000;
 /** Roles that may connect an app (recorder keys only upload). */
 export const OAUTH_SCOPES: Scope[] = ["admin", "member", "integration"];
@@ -383,7 +384,10 @@ async function token(db: Database, req: Request): Promise<Response> {
         .get(sha256(rt));
       if (!row || row.client_id !== client.id) return oauthError("invalid_grant", "unknown refresh token");
       if (row.used_at) {
-        // Rotation: each refresh token works once. A second use means it leaked, so the whole connection ends.
+        // Rotation: each refresh token works once. A reuse within a short grace period is most likely the client
+        // retrying (a timeout, two requests at once): refuse it but keep the connection. A later reuse means the token
+        // leaked, so the whole connection ends.
+        if (Date.now() - Date.parse(row.used_at) < REFRESH_REUSE_GRACE_MS) return oauthError("invalid_grant", "refresh token already used");
         revokeGrant(db, row.grant_id);
         return oauthError("invalid_grant", "refresh token already used; the connection has been revoked");
       }
