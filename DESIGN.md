@@ -68,11 +68,27 @@ Jobs run in-process from a SQLite-backed queue; failed steps can be retried from
 Key scopes: **admin** everything incl. keys; **integration** everything except keys (dashboards, MCP);
 **recorder** list projects/campaigns, create and upload calls, edit its own calls.
 
-## MCP (`/mcp`, same keys)
+## MCP (`/mcp`, same keys, or OAuth: see below)
 `campaigns(project?)`, `calls(campaign?)` (date, interviewee, verdict, one-line summary), `call_summary(call)`,
 `campaign_summaries(campaign)` (all summaries in one document, for synthesis), `transcript(call, query?, from?, to?)`,
 `search(text, campaign?)`, `add_note(call, text)`. Stateless Streamable HTTP with JSON responses; each tool calls the
 REST API with the caller's key.
+
+## OAuth for MCP clients
+Claude on the web (a custom connector takes only a URL) and other clients that follow the MCP authorization spec sign
+in with OAuth 2.1. callnotes is its own authorization server; identity is the dashboard sign-in, nothing external.
+- **Discovery**: a 401 from `/mcp` carries `WWW-Authenticate: Bearer resource_metadata=…` (RFC 9728); the
+  authorization-server metadata (RFC 8414) has issuer = `PUBLIC_URL` (from `DOMAIN`).
+- **Clients**: client ID metadata documents (an https `client_id` URL, fetched with SSRF guards, cached an hour) or
+  dynamic registration (RFC 7591; rate-limited, unused registrations dropped after a day). Redirect URIs: https, or
+  http on loopback with any port.
+- **Consent**: `/authorize` is a page that uses the dashboard's key from localStorage and posts it as a Bearer header
+  (no cookie, so no CSRF); it can't be framed, names the app (by its document's host, or "unverified name") and the
+  host it returns to. Only exact registered redirect URIs are ever redirected to; anything else is shown on the page.
+- **Tokens**: a **grant** (one app connected by one person) points at that person's key row; codes (2 min, single
+  use, PKCE S256), access tokens (1 h) and refresh tokens (30 days, rotated; reuse revokes the grant) are stored as
+  hashes. Access tokens work only at `/mcp` (audience = the `/mcp` resource, RFC 8707), never at the REST API, and
+  stop working when the grant or the person's key is revoked. Redirects carry `iss` (RFC 9207).
 
 ## Chrome extension
 Grown from an existing personal recorder (MV3, tabCapture + offscreen MediaRecorder, `them`/`me` tracks as Opus WebM,

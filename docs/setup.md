@@ -115,9 +115,17 @@ Each person opens their invite link and follows the **Connect** page:
 - **Claude Code (MCP):** copy the `claude mcp add …` command from the page and run it in the project folder whose
   sessions should see this organization's calls. Other MCP clients: Streamable HTTP at `https://<domain>/mcp` with
   `Authorization: Bearer <key>`.
+- **Claude on the web** (and the Claude desktop and mobile apps): in Claude, **Settings → Connectors → Add custom
+  connector**, paste `https://<domain>/mcp`, then **Connect**. This site asks the person (signed in to the dashboard,
+  or by pasting their key or invite link) to allow Claude, and sends them back. Claude then acts as that person; they
+  can disconnect it on the Connect page, and revoking the person on the Team page disconnects it too. Nothing to set
+  up on the server: the sign-in pages use `DOMAIN` (or `PUBLIC_URL`, if set). Other MCP clients that sign in with
+  OAuth use the same URL.
 
 Check: record a short test call; it appears in the dashboard's Calls page and reaches `done` within a minute or two.
-Delete it from its page.
+Delete it from its page. For Claude on the web:
+`curl -si -X POST https://<domain>/mcp | grep -i www-authenticate` shows a `resource_metadata` link, and
+`curl -s https://<domain>/.well-known/oauth-authorization-server` shows `"issuer": "https://<domain>"`.
 
 ## Operating
 - Update: `cd /opt/callnotes && git pull && docker compose up -d --build`.
