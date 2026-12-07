@@ -1,0 +1,41 @@
+:root { --pico-font-size: 95%; --pico-spacing: 0.9rem; }
+.brand { text-decoration: none; }
+header nav { padding-top: 0.25rem; }
+.muted { color: var(--pico-muted-color); }
+.small { font-size: 0.85em; }
+.row { display: flex; gap: 0.75rem; align-items: center; flex-wrap: wrap; }
+.row > * { margin-bottom: 0; }
+.spread { justify-content: space-between; }
+.badge { display: inline-block; padding: 0.1em 0.55em; border-radius: 1em; font-size: 0.78em; font-weight: 600;
+  background: var(--pico-secondary-background); color: var(--pico-secondary-inverse); white-space: nowrap; }
+.badge.fits, .badge.done { background: #1e8e3e; color: #fff; }
+.badge.does_not_fit, .badge.failed { background: #c5221f; color: #fff; }
+.badge.unclear, .badge.transcribing, .badge.summarizing, .badge.uploading { background: #f9ab00; color: #202124; }
+.badge.not_applicable, .badge.closed { background: #9aa0a6; color: #fff; }
+.badge.active { background: #1a73e8; color: #fff; }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr)); gap: 1rem; }
+.cards article { margin: 0; cursor: pointer; }
+.cards article:hover { box-shadow: 0 0 0 2px var(--pico-primary-border); }
+.clamp { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+table td, table th { vertical-align: top; }
+tr.click { cursor: pointer; }
+tr.click:hover td { background: var(--pico-table-row-stripped-background-color); }
+.transcript { max-height: 32rem; overflow: auto; font-size: 0.9em; }
+.transcript p { margin: 0 0 0.35rem; cursor: pointer; }
+.transcript p:hover { background: var(--pico-mark-background-color); }
+.transcript .t { color: var(--pico-muted-color); font-variant-numeric: tabular-nums; margin-right: 0.4rem; }
+.transcript .s { font-weight: 600; margin-right: 0.3rem; }
+.quote { border-left: 3px solid var(--pico-primary); padding-left: 0.75rem; margin: 0.5rem 0; }
+pre.copy { white-space: pre-wrap; word-break: break-all; position: relative; padding-right: 5.5rem; }
+pre.copy button { position: absolute; top: 0.4rem; right: 0.4rem; padding: 0.2rem 0.6rem; font-size: 0.8em; width: auto; }
+.summary h1, .summary h2, .summary h3 { font-size: 1.05em; margin-top: 1rem; }
+.grid-2 { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 1.5rem; }
+@media (max-width: 900px) { .grid-2 { grid-template-columns: 1fr; } }
+.error { color: #c5221f; }
+.step { counter-increment: step; }
+main > section { margin-top: 1.75rem; }
+main > section h3 { margin-bottom: 0.75rem; }
+#inv { align-items: stretch; }
+#inv > * { height: auto; }
+.cards article footer { margin-top: auto; }
+.cards article { display: flex; flex-direction: column; }

@@ -1,33 +1,53 @@
 <!doctype html>
+<html data-theme="light">
 <meta charset="utf-8">
 <title>callnotes settings</title>
+<link rel="stylesheet" href="vendor/pico.min.css">
 <style>
-  body { font: 14px system-ui, sans-serif; max-width: 40em; margin: 2.5em auto; padding: 0 1em; color: #202124; }
-  h1 { font-size: 20px; } h2 { font-size: 16px; margin-top: 2em; }
-  #missing { color: #b00; font-weight: 600; }
-  .server { border: 1px solid #dadce0; border-radius: 6px; padding: 10px 12px; margin: 8px 0; }
-  .server input { width: 100%; box-sizing: border-box; padding: 5px; margin: 2px 0 6px; font: inherit; }
-  .server label { font-size: 12px; color: #5f6368; }
-  button { font: inherit; padding: 6px 12px; cursor: pointer; }
+  :root { --pico-font-size: 95%; }
+  main { max-width: 44rem; }
   .ok { color: #137333; } .err { color: #c5221f; }
+  .muted { color: var(--pico-muted-color); font-size: 0.9em; }
+  .server header { display: flex; justify-content: space-between; align-items: center; }
+  .server header button { width: auto; margin: 0; padding: 0.25rem 0.7rem; font-size: 0.85em; }
+  [hidden] { display: none !important; }
 </style>
-<h1>callnotes settings</h1>
-<p id="missing" hidden>Recording needs microphone access for your side of the call. Grant it below, then start the recording again.</p>
+<main class="container">
+  <h1>callnotes settings</h1>
+  <article id="missing" hidden><strong>Microphone access is needed</strong> for your side of the call. Grant it below, then start the recording again.</article>
 
-<h2>Microphone</h2>
-<p><button id="grant">Grant microphone access</button> <span id="mic"></span></p>
+  <h3>Servers</h3>
+  <p class="muted">Each server is one team's callnotes. Calls go only to the server you pick when you start recording.</p>
+  <div id="servers"></div>
+  <article>
+    <header><strong>Add a server</strong></header>
+    <form id="connect">
+      <label>Paste your invite link or connection link
+        <input name="link" placeholder="https://…/join/… or https://…/app/connect#k=…" autocomplete="off" required>
+      </label>
+      <button>Connect</button>
+      <p id="cstatus"></p>
+    </form>
+    <details>
+      <summary class="muted">Enter details manually</summary>
+      <form id="manual">
+        <div class="grid"><input name="name" placeholder="Name (e.g. Acme)"><input name="url" placeholder="https://research.example.com"></div>
+        <input name="key" type="password" placeholder="Key (cn_…)">
+        <button class="secondary">Add</button>
+      </form>
+    </details>
+  </article>
 
-<h2>Servers</h2>
-<p>Each server is one organization's callnotes. Recordings go only to the server you pick when you start.
-Ask the server's admin for a <b>recorder</b> key.</p>
-<div id="servers"></div>
-<p><button id="add">Add a server</button> <button id="savesrv">Save servers</button> <span id="srvstatus"></span></p>
+  <h3>Microphone</h3>
+  <p><button id="grant" class="outline" style="width:auto">Grant microphone access</button> <span id="mic" class="muted"></span></p>
 
-<h2>Local files</h2>
-<p><label><input type="checkbox" id="keepLocal"> Also save a copy to Downloads when uploading</label></p>
-<p><label><input type="checkbox" id="stereo"> When saving to this computer only: one stereo file (left = them, right = me) instead of two</label></p>
+  <h3>Local files</h3>
+  <label><input type="checkbox" role="switch" id="keepLocal"> Also save a copy to Downloads when uploading</label>
+  <label><input type="checkbox" role="switch" id="stereo"> When saving to this computer only: one stereo file (left = them, right = me)</label>
 
-<h2>Tips</h2>
-<p>Wear headphones so the other side doesn't leak into your mic track. You're responsible for asking participants for
-consent before recording.</p>
+  <h3>Tips</h3>
+  <p class="muted">Wear headphones so the other side doesn't leak into your mic track. Getting consent to record is up to you.
+  Version <span id="version"></span>.</p>
+</main>
 <script src="options.js"></script>
+</html>

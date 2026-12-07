@@ -1,22 +1,31 @@
 <!doctype html>
+<html data-theme="light">
 <meta charset="utf-8">
+<link rel="stylesheet" href="vendor/pico.min.css">
 <style>
-  body { font: 13px system-ui, sans-serif; width: 300px; margin: 0; padding: 12px 14px; color: #202124; }
-  h1 { font-size: 14px; margin: 0 0 10px; }
-  label { display: block; margin: 8px 0 2px; color: #5f6368; font-size: 12px; }
-  select, input, textarea { width: 100%; box-sizing: border-box; font: inherit; padding: 5px 6px; border: 1px solid #dadce0; border-radius: 4px; }
-  textarea { height: 44px; resize: vertical; }
-  button { font: inherit; padding: 7px 12px; border: 0; border-radius: 4px; cursor: pointer; }
-  .primary { background: #d93025; color: #fff; width: 100%; margin-top: 12px; font-weight: 600; }
-  .secondary { background: #f1f3f4; color: #202124; }
-  .row { display: flex; gap: 6px; margin-top: 8px; }
-  .msg { margin-top: 8px; color: #5f6368; }
+  :root { --pico-font-size: 87.5%; --pico-spacing: 0.6rem; --pico-form-element-spacing-vertical: 0.4rem; --pico-form-element-spacing-horizontal: 0.6rem; }
+  body { width: 320px; margin: 0; padding: 0.9rem 1rem 0.6rem; }
+  h1 { font-size: 1.05rem; margin: 0 0 0.6rem; display: flex; justify-content: space-between; align-items: center; }
+  label { margin-bottom: 0.15rem; font-size: 0.85em; color: var(--pico-muted-color); }
+  input, select, textarea { margin-bottom: 0.55rem !important; }
+  textarea { height: 3.2rem; resize: vertical; }
+  button { width: 100%; margin-bottom: 0.4rem; }
+  .rec { background: #d93025; border-color: #d93025; font-weight: 600; }
+  .rec:hover { background: #b3261e; border-color: #b3261e; }
+  .msg { font-size: 0.85em; color: var(--pico-muted-color); margin: 0.3rem 0; }
   .err { color: #c5221f; }
-  .up { border-top: 1px solid #eee; margin-top: 10px; padding-top: 8px; font-size: 12px; }
-  a { color: #1a73e8; }
+  .live { font-size: 1.4rem; font-variant-numeric: tabular-nums; font-weight: 600; }
+  .dot { display: inline-block; width: 0.6rem; height: 0.6rem; border-radius: 50%; background: #d93025; margin-right: 0.4rem; animation: blink 1.2s infinite; }
+  @keyframes blink { 50% { opacity: 0.25; } }
+  .card { border: 1px solid var(--pico-muted-border-color); border-radius: var(--pico-border-radius); padding: 0.5rem 0.6rem; margin: 0.5rem 0; font-size: 0.85em; }
+  .update { background: #e8f0fe; border-color: #aecbfa; }
+  .row { display: flex; gap: 0.4rem; } .row button { margin: 0; }
+  footer { font-size: 0.8em; display: flex; justify-content: space-between; margin-top: 0.4rem; }
   [hidden] { display: none !important; }
 </style>
-<h1 id="heading">callnotes</h1>
+<h1><span>callnotes</span><small class="msg" id="who"></small></h1>
+
+<div id="update" class="card update" hidden></div>
 
 <div id="idle">
   <label for="server">Save to</label>
@@ -29,11 +38,12 @@
     <label for="notes">Note</label>
     <textarea id="notes" placeholder="Optional context for the summary"></textarea>
   </div>
-  <button id="record" class="primary">Record this tab</button>
+  <button id="record" class="rec">● Record this tab</button>
 </div>
 
 <div id="live" hidden>
-  <div id="liveinfo"></div>
+  <div class="live"><span class="dot"></span><span id="elapsed">0:00</span></div>
+  <div class="msg" id="liveinfo"></div>
   <div id="liveremote">
     <label for="lcampaign">Campaign</label>
     <select id="lcampaign"></select>
@@ -41,12 +51,13 @@
     <input id="linterviewee">
     <label for="lnotes">Note</label>
     <textarea id="lnotes"></textarea>
-    <div class="row"><button id="save" class="secondary">Save changes</button></div>
+    <button id="save" class="secondary outline">Save changes</button>
   </div>
-  <button id="stop" class="primary">Stop recording</button>
+  <button id="stop" class="rec">■ Stop recording</button>
 </div>
 
 <div id="msg" class="msg"></div>
 <div id="uploads"></div>
-<div class="msg"><a href="options.html" target="_blank">Settings</a></div>
+<footer><a href="options.html" target="_blank">Settings</a><a href="#" id="dash" target="_blank" hidden>Open dashboard</a></footer>
 <script src="popup.js"></script>
+</html>

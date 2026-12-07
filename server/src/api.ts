@@ -1,6 +1,8 @@
 // REST API. makeApp(ctx) returns a fetch handler, so tests can call it without a server.
 import type { Database } from "bun:sqlite";
-import { authenticate, createKey, listKeys, revokeKey, type KeyRow, type Scope } from "./auth";
+import { acceptInvite, authenticate, createInvite, createKey, deleteInvite, listInvites, listKeys, peekInvite, revokeKey, type KeyRow, type Scope } from "./auth";
+import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { join, normalize } from "node:path";
 import { config } from "./config";
 import { newId, now } from "./db";
 import { makeMcp } from "./mcp";
@@ -30,8 +32,8 @@ interface Route {
   handler: Handler;
 }
 
-const ALL: Scope[] = ["admin", "integration", "recorder"];
-const FULL: Scope[] = ["admin", "integration"];
+const ALL: Scope[] = ["admin", "integration", "member", "recorder"];
+const READERS: Scope[] = ["admin", "integration", "member"]; // read everything, edit campaigns
 const ADMIN: Scope[] = ["admin"];
 
 const TRACKS = { tracks: ["them", "me"], mixed: ["mixed"] } as const;
@@ -101,10 +103,13 @@ export function makeApp(ctx: Ctx) {
     routes.push({ method, re, names, scopes, handler });
   };
 
-  const isFull = (key: KeyRow) => key.scope !== "recorder";
-  const callFor = (id: string, key: KeyRow): CallRow => {
+  const isFull = (key: KeyRow) => key.scope !== "recorder"; // can read every call
+  const canEditAny = (key: KeyRow) => key.scope === "admin" || key.scope === "integration";
+  /** A call the key may read, or (write = true) change: members and recorders change only their own calls. */
+  const callFor = (id: string, key: KeyRow, write = false): CallRow => {
     const call = getCall(db, id);
     if (!call || (!isFull(key) && call.created_by_key !== key.id)) throw notFound("call not found");
+    if (write && !canEditAny(key) && call.created_by_key !== key.id) throw new HttpError(403, "you can only change your own calls");
     return call;
   };
   const requireCampaign = (id: string) => {
@@ -113,7 +118,7 @@ export function makeApp(ctx: Ctx) {
 
   // ---------- projects ----------
   route("GET", "/projects", ALL, () => json(db.query("SELECT * FROM projects ORDER BY created_at").all()));
-  route("POST", "/projects", FULL, async (req) => {
+  route("POST", "/projects", READERS, async (req) => {
     const b = await body(req);
     const name = strField(b.name, "name").trim();
     if (!name) throw bad("name is required");
@@ -133,7 +138,7 @@ export function makeApp(ctx: Ctx) {
     if (!row) throw notFound();
     return json(row);
   });
-  route("PATCH", "/projects/:id", FULL, async (req, p) => {
+  route("PATCH", "/projects/:id", READERS, async (req, p) => {
     const b = await body(req);
     if (!db.query("SELECT 1 FROM projects WHERE id = ?").get(p.id)) throw notFound();
     for (const f of ["name", "context"] as const) {
@@ -157,7 +162,7 @@ export function makeApp(ctx: Ctx) {
     const sql = `${campaignWithCounts} ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY c.created_at`;
     return json(db.query(sql).all(...vals));
   });
-  route("POST", "/campaigns", FULL, async (req) => {
+  route("POST", "/campaigns", READERS, async (req) => {
     const b = await body(req);
     const projectId = strField(b.project_id, "project_id");
     if (!db.query("SELECT 1 FROM projects WHERE id = ?").get(projectId)) throw bad("unknown project_id");
@@ -177,7 +182,7 @@ export function makeApp(ctx: Ctx) {
     if (!row) throw notFound();
     return json(row);
   });
-  route("PATCH", "/campaigns/:id", FULL, async (req, p) => {
+  route("PATCH", "/campaigns/:id", READERS, async (req, p) => {
     const b = await body(req);
     if (!db.query("SELECT 1 FROM campaigns WHERE id = ?").get(p.id)) throw notFound();
     if (b.status !== undefined && !["active", "closed"].includes(String(b.status))) throw bad("status must be active or closed");
@@ -274,7 +279,7 @@ export function makeApp(ctx: Ctx) {
   });
 
   route("PATCH", "/calls/:id", ALL, async (req, p, key) => {
-    const call = callFor(p.id, key);
+    const call = callFor(p.id, key, true);
     const b = await body(req);
     const fields = ["title", "interviewee", "company", "interviewer", "occurred_at", "notes", "user_speaker"] as const;
     for (const f of fields) {
@@ -299,7 +304,7 @@ export function makeApp(ctx: Ctx) {
   });
 
   route("DELETE", "/calls/:id", ALL, async (_r, p, key) => {
-    const call = callFor(p.id, key);
+    const call = callFor(p.id, key, true);
     const keys = db
       .query<{ storage_key: string }, [string]>("SELECT storage_key FROM media WHERE call_id = ? AND storage_key != ''")
       .all(call.id);
@@ -319,7 +324,7 @@ export function makeApp(ctx: Ctx) {
   const chunkKey = (callId: string, track: string, n: number) => `calls/${callId}/chunks/${track}/${String(n).padStart(6, "0")}`;
 
   route("PUT", "/calls/:id/media/:track/chunks/:n", ALL, async (req, p, key) => {
-    const call = callFor(p.id, key);
+    const call = callFor(p.id, key, true);
     if (call.status !== "uploading") throw new HttpError(409, `call is ${call.status}, not uploading`);
     const allowed: readonly string[] = TRACKS[call.input as keyof typeof TRACKS] ?? [];
     if (!allowed.includes(p.track)) throw bad(`track must be one of ${allowed.join(", ")}`);
@@ -350,7 +355,7 @@ export function makeApp(ctx: Ctx) {
   });
 
   route("POST", "/calls/:id/complete", ALL, async (_r, p, key) => {
-    const call = callFor(p.id, key);
+    const call = callFor(p.id, key, true);
     if (call.status !== "uploading") throw new HttpError(409, `call is ${call.status}, not uploading`);
     const tracks = db
       .query<{ track: string; content_type: string }, [string]>("SELECT track, content_type FROM media WHERE call_id = ?")
@@ -436,7 +441,7 @@ export function makeApp(ctx: Ctx) {
     return json(getCall(db, call.id), 201);
   });
 
-  route("GET", "/calls/:id/media/:track", FULL, async (_r, p, key) => {
+  route("GET", "/calls/:id/media/:track", READERS, async (_r, p, key) => {
     const call = callFor(p.id, key);
     const m = db
       .query<{ storage_key: string; content_type: string }, [string, string]>(
@@ -493,8 +498,8 @@ export function makeApp(ctx: Ctx) {
     return json(db.query("SELECT * FROM call_notes WHERE call_id = ? ORDER BY id DESC LIMIT 1").get(call.id), 201);
   });
 
-  route("POST", "/calls/:id/rerun", FULL, async (req, p, key) => {
-    const call = callFor(p.id, key);
+  route("POST", "/calls/:id/rerun", READERS, async (req, p, key) => {
+    const call = callFor(p.id, key, true);
     const step = strField((await body(req)).step, "step") || "summarize";
     if (step !== "transcribe" && step !== "summarize") throw bad("step must be transcribe or summarize");
     if (step === "transcribe" && call.input === "transcript") throw bad("this call was imported as a transcript");
@@ -509,7 +514,7 @@ export function makeApp(ctx: Ctx) {
   });
 
   // ---------- search ----------
-  route("GET", "/search", FULL, (_r, _p, _k, url) => {
+  route("GET", "/search", READERS, (_r, _p, _k, url) => {
     const q = url.searchParams.get("q") ?? "";
     if (!q.trim()) throw bad("q is required");
     const where: string[] = ["segments_fts MATCH ?"];
@@ -558,12 +563,56 @@ export function makeApp(ctx: Ctx) {
   });
   route("GET", "/me", ALL, (_r, _p, key) => json(key));
 
+  // Invites: single-use links (7 days) that turn into a personal key on the join page or in the extension.
+  const inviteUrl = (token: string) => `${config.publicUrl}/join/${token}`;
+  route("GET", "/invites", ADMIN, () => json(listInvites(db)));
+  route("POST", "/invites", ADMIN, async (req, _p, key) => {
+    const b = await body(req);
+    try {
+      const { invite, token } = createInvite(db, strField(b.name, "name"), (strField(b.scope, "scope") || "member") as Scope, key.name);
+      return json({ ...invite, url: inviteUrl(token) }, 201);
+    } catch (e) {
+      throw bad((e as Error).message);
+    }
+  });
+  route("DELETE", "/invites/:id", ADMIN, (_r, p) => {
+    if (!deleteInvite(db, p.id)) throw notFound("invite not found or already accepted");
+    return json({ deleted: p.id });
+  });
+
   const mcp = makeMcp((req) => handle(req));
+
+  // ---------- public: org info, invites, dashboard, extension zip ----------
+  function info() {
+    return {
+      org: config.orgName,
+      url: config.publicUrl,
+      version: SERVER_VERSION,
+      extension_version: extensionVersion(),
+    };
+  }
+  function invitePublic(token: string, action: string): Response {
+    if (action === "peek") {
+      const inv = peekInvite(db, token);
+      if (!inv) return json({ error: "This invite link is invalid, expired or already used." }, 404);
+      return json({ org: config.orgName, name: inv.name, scope: inv.scope, expires_at: inv.expires_at });
+    }
+    const r = acceptInvite(db, token);
+    if (!r) return json({ error: "This invite link is invalid, expired or already used." }, 404);
+    return json({ org: config.orgName, url: config.publicUrl, name: r.key.name, scope: r.key.scope, key: r.secret }, 201);
+  }
   return handle;
   async function handle(req: Request): Promise<Response> {
     const url = new URL(req.url);
     const path = url.pathname.replace(/^\/api(?=\/)/, ""); // /api/... and /... both work
     if (path === "/health") return json({ ok: true });
+    if (path === "/info") return withCors(json(info()));
+    const inviteMatch = /^\/invites\/([\w-]+)\/(accept|peek)$/.exec(path);
+    if (inviteMatch && req.method === "POST") return withCors(invitePublic(inviteMatch[1], inviteMatch[2]));
+    if (req.method === "GET") {
+      const page = staticResponse(path);
+      if (page) return page;
+    }
     if (path === "/mcp" && req.method !== "OPTIONS") return withCors(await mcp(req));
     if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
     try {
@@ -586,6 +635,52 @@ export function makeApp(ctx: Ctx) {
       return withCors(json({ error: "internal error" }, 500));
     }
   }
+}
+
+const SERVER_VERSION = "0.3.0";
+
+function extensionVersion(): string {
+  try {
+    return JSON.parse(readFileSync(join(config.extensionDir, "manifest.json"), "utf8")).version;
+  } catch {
+    return "";
+  }
+}
+
+const MIME: Record<string, string> = {
+  ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
+  ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon", ".zip": "application/zip",
+};
+
+/** The dashboard (/, /app/..., /join/...), its assets (/static/...) and /extension.zip. */
+function staticResponse(path: string): Response | null {
+  if (path === "/extension.zip") {
+    const zip = extensionZip();
+    return zip ? new Response(Bun.file(zip), { headers: { "Content-Type": MIME[".zip"], "Content-Disposition": 'attachment; filename="callnotes-extension.zip"' } }) : null;
+  }
+  if (path === "/" || path === "/app" || path.startsWith("/app/") || path.startsWith("/join/")) {
+    const index = join(config.webDir, "index.html");
+    return existsSync(index) ? new Response(Bun.file(index), { headers: { "Content-Type": MIME[".html"], "Cache-Control": "no-cache" } }) : null;
+  }
+  if (path.startsWith("/static/")) {
+    const file = normalize(join(config.webDir, path.slice("/static/".length)));
+    if (!file.startsWith(normalize(config.webDir)) || !existsSync(file) || !statSync(file).isFile()) return null;
+    const ext = file.slice(file.lastIndexOf("."));
+    return new Response(Bun.file(file), { headers: { "Content-Type": MIME[ext] ?? "application/octet-stream", "Cache-Control": "no-cache" } });
+  }
+  return null;
+}
+
+/** Zips the extension folder once per version (needs the `zip` command). */
+function extensionZip(): string | null {
+  const version = extensionVersion();
+  if (!version) return null;
+  const dir = join(config.dataDir, "extension");
+  const out = join(dir, `callnotes-extension-${version}.zip`);
+  if (existsSync(out)) return out;
+  mkdirSync(dir, { recursive: true });
+  const r = Bun.spawnSync(["zip", "-qr", out, ".", "-x", "test/*", "-x", "*/__pycache__/*"], { cwd: config.extensionDir });
+  return r.exitCode === 0 && existsSync(out) ? out : null;
 }
 
 // The extension calls from a chrome-extension:// origin; keys, not cookies, authorize requests.

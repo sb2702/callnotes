@@ -54,24 +54,29 @@ cp .env.example .env && chmod 600 .env   # then fill it in (below)
 docker compose up -d --build
 ```
 
-`.env`: `DOMAIN`, the transcription key, `ANTHROPIC_API_KEY`, and the bucket (`S3_BUCKET`, `S3_ENDPOINT` (empty for
+`.env`: `DOMAIN`, `ORG_NAME` (shown to your team), the transcription key, `ANTHROPIC_API_KEY`, and the bucket (`S3_BUCKET`, `S3_ENDPOINT` (empty for
 AWS, e.g. `https://nyc3.digitaloceanspaces.com`), `S3_REGION`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`). Comments
 must be on their own lines (Docker doesn't strip comments at the end of a line). Never commit `.env`.
 
 Check: `curl https://<domain>/health` returns `{"ok":true}` (the certificate can take a minute), and
 `docker compose logs server` shows `snapshot written` lines (the database is being backed up to the bucket).
 
-## 4. Keys
+## 4. Admin and team
 ```sh
-docker compose exec server ./entrypoint.sh cli admin init          # prints the admin key once
-docker compose exec server ./entrypoint.sh cli keys create claude integration
-docker compose exec server ./entrypoint.sh cli keys create Alice recorder
+docker compose exec server ./entrypoint.sh cli admin init
 ```
-- **admin**: everything, including keys. Keep it somewhere safe, not on the server.
-- **integration**: read and write everything except keys. For dashboards and MCP clients.
-- **recorder**: one per person with the extension. Can list campaigns and manage only their own calls.
+This prints two things, once:
+- an **admin key**, for scripts and agents (the rest of this guide uses it as `$K`). Keep it out of git and chat logs.
+- an **admin invite link** for the person who runs this. Send it to them; opening it signs them in to the dashboard
+  (`https://<domain>/app`), where the **Connect** page sets up their extension and Claude in a couple of clicks.
 
-Revoke with `cli keys revoke <key id>` (ids from `cli keys list`). Keys are shown once; only hashes are stored.
+Everyone else gets an invite from the dashboard's **Team** page (or `cli invite <name> [member|admin|integration]`).
+An invite is a single-use link valid for 7 days; opening it gives that person their own key. Roles:
+- **member**: a person. Records calls, reads everything, edits campaigns, uses MCP. Changes only their own calls.
+- **admin**: a member who also manages the team.
+- **integration**: an app or service (e.g. your own GTM dashboard): all data, no team management.
+
+Revoke someone on the Team page; their calls stay. Keys are stored only as hashes.
 
 ## 5. Projects and campaigns
 A **project** is what you're researching (a product, an idea) with standing context. A **campaign** is one round of
@@ -85,7 +90,8 @@ curl -s -H "Authorization: Bearer $K" -H 'Content-Type: application/json' $U/pro
 curl -s -H "Authorization: Bearer $K" -H 'Content-Type: application/json' $U/campaigns \
   -d '{"project_id": "prj_...", "name": "Customer discovery", "goals": "- Do teams ...\n- How painful ...", "success_test": "Continue if at least 4 of 10 teams ..."}'
 ```
-Edit later with `PATCH /projects/:id` and `PATCH /campaigns/:id` (`status: "closed"` hides a finished campaign from the
+Or do it in the dashboard: **New campaign** on the Campaigns page. Edit later there or with `PATCH /projects/:id` and
+`PATCH /campaigns/:id` (`status: "closed"` hides a finished campaign from the
 extension's list).
 
 ## 6. Backfill old calls
@@ -99,23 +105,19 @@ One file is one call. Use `--interviewee-from-filename` if files are named after
 minute to process; check with `curl -H "Authorization: Bearer $K" $U/calls`. A failed call shows its error there
 (for example, a recording with a silent audio track).
 
-## 7. The Chrome extension
-`chrome://extensions` → Developer mode → **Load unpacked** → the repo's `extension/` folder. In its Settings: grant the
-microphone, then add the server (name, `https://<domain>`, a recorder key) → Test → Save. See
-[extension/README.md](../extension/README.md). One extension can hold several organizations' servers; each call goes
-only to the server picked when it starts.
+## 7. Extension and Claude for each person
+Each person opens their invite link and follows the **Connect** page:
+- **Chrome extension:** download the zip from the page (`https://<domain>/extension.zip`), unzip it, `chrome://extensions`
+  → Developer mode → **Load unpacked**, then paste the connection link from the page into the extension's
+  **Add server**. (Pasting the invite link itself into the extension also works, if they won't use the dashboard.)
+  One extension can hold several organizations' servers; each call goes only to the one picked when recording starts.
+  When the server has a newer extension, the popup says so.
+- **Claude Code (MCP):** copy the `claude mcp add …` command from the page and run it in the project folder whose
+  sessions should see this organization's calls. Other MCP clients: Streamable HTTP at `https://<domain>/mcp` with
+  `Authorization: Bearer <key>`.
 
-Check: record a short test call; it appears in `GET /calls` and reaches `done` within a minute or two. Delete it with
-`DELETE /calls/:id`.
-
-## 8. MCP for agents
-Claude Code, from the directory whose sessions should see this organization's calls (local scope keeps it out of other
-projects):
-
-```sh
-claude mcp add --transport http -s local callnotes https://<domain>/mcp --header "Authorization: Bearer <integration key>"
-```
-Other MCP clients: Streamable HTTP at `https://<domain>/mcp` with the same Bearer header.
+Check: record a short test call; it appears in the dashboard's Calls page and reaches `done` within a minute or two.
+Delete it from its page.
 
 ## Operating
 - Update: `cd /opt/callnotes && git pull && docker compose up -d --build`.

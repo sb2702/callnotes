@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>callnotes</title>
+  <link rel="stylesheet" href="/static/vendor/pico.min.css">
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <header class="container">
+    <nav>
+      <ul><li><a href="/app" data-link class="brand"><strong id="org">callnotes</strong></a></li></ul>
+      <ul id="nav" hidden>
+        <li><a href="/app" data-link>Campaigns</a></li>
+        <li><a href="/app/calls" data-link>Calls</a></li>
+        <li id="nav-team" hidden><a href="/app/team" data-link>Team</a></li>
+        <li><a href="/app/connect" data-link>Connect</a></li>
+        <li><a href="#" id="signout" class="secondary">Sign out</a></li>
+      </ul>
+    </nav>
+  </header>
+  <main class="container" id="main" aria-busy="true"></main>
+  <script src="/static/vendor/marked.min.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>

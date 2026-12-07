@@ -2,6 +2,7 @@
 local callnotes server (fake transcriber and summarizer).
 Usage: python3 extension/test/e2e.py   (needs bun, playwright, ffmpeg; uses --headless=new)
 """
+import urllib.error
 import functools, glob, hashlib, http.server, json, os, re, socket, subprocess, sys, tempfile, threading, time, urllib.request
 from playwright.sync_api import sync_playwright
 
@@ -26,7 +27,8 @@ PAGE = f'http://127.0.0.1:{srv.server_port}/page.html'
 s = socket.socket(); s.bind(('127.0.0.1', 0)); PORT = s.getsockname()[1]; s.close()
 URL = f'http://127.0.0.1:{PORT}'
 SENV = {**os.environ, 'DATA_DIR': os.path.join(tmp, 'server'), 'STORAGE': 'local', 'TRANSCRIBE_PROVIDER': 'fake',
-        'LLM_PROVIDER': 'fake', 'PORT': str(PORT), 'WORKER_POLL_MS': '500', 'S3_BUCKET': ''}
+        'LLM_PROVIDER': 'fake', 'PORT': str(PORT), 'WORKER_POLL_MS': '500', 'S3_BUCKET': '',
+        'ORG_NAME': 'Acme', 'PUBLIC_URL': URL}
 server_proc = None
 
 
@@ -110,8 +112,8 @@ def badge(sw):
 
 
 server_start()
-ADMIN = cli('admin', 'init')
-REC = cli('keys', 'create', 'Sam', 'recorder')
+ADMIN = next(l for l in subprocess.run(['bun', 'src/cli.ts', 'admin', 'init'], cwd=SERVER, env=SENV, capture_output=True, text=True, check=True).stdout.splitlines() if l.startswith('cn_'))
+INVITE = cli('invite', 'Sam', 'member')
 INT = cli('keys', 'create', 'test', 'integration')
 P = api(INT, 'POST', '/projects', {'name': 'WebCodecs Cloud'})['id']
 C1 = api(INT, 'POST', '/campaigns', {'project_id': P, 'name': 'Customer discovery', 'goals': 'g'})['id']
@@ -132,25 +134,36 @@ try:
         sw = ctx.service_workers[0] if ctx.service_workers else ctx.wait_for_event('serviceworker')
         assert ext_id in sw.url
         ctx.grant_permissions(['microphone'])
-        sw.evaluate(f"chrome.storage.local.set({{servers: [{{id: 'k', name: 'Acme', url: '{URL}', key: '{REC}'}}]}})")
-
-        # 1) Options page: test the server connection.
-        opt = ctx.new_page(); opt.goto(f'chrome-extension://{ext_id}/options.html')
-        opt.click('[data-test]')
-        opt.wait_for_selector('[data-status].ok')
-        print('options test:', opt.text_content('[data-status]'))
+        # 1) Settings: paste the invite link once; the extension gets its own key.
+        opt = ctx.new_page(); opt.set_viewport_size({'width': 900, 'height': 900})
+        opt.goto(f'chrome-extension://{ext_id}/options.html')
+        opt.fill('input[name=link]', INVITE)
+        opt.click('#connect button')
+        opt.wait_for_selector('#cstatus.ok')
+        print('1) settings:', opt.text_content('#cstatus'))
+        opt.screenshot(path=os.path.join(tmp, 'options.png'), full_page=True)
         opt.close()
+        servers = sw.evaluate("chrome.storage.local.get('servers').then(v => v.servers)")
+        assert servers[0]['name'] == 'Acme' and servers[0]['user'] == 'Sam' and servers[0]['scope'] == 'member', servers
+        SID = servers[0]['id']; REC = servers[0]['key']
+        r = urllib.request.Request(URL + '/invites/' + INVITE.split('/join/')[1] + '/accept', method='POST')
+        try:
+            urllib.request.urlopen(r); raise SystemExit('invite should be single-use')
+        except urllib.error.HTTPError as e:
+            assert e.code == 404
 
         # 2) Popup lists the server's active campaigns.
         pop = ctx.new_page(); pop.goto(f'chrome-extension://{ext_id}/popup.html')
+        pop.set_viewport_size({'width': 340, 'height': 520})
         pop.wait_for_selector('#campaign option:nth-child(3)', state='attached')
-        print('popup campaigns:', [o.text_content() for o in pop.query_selector_all('#campaign option')])
+        print('2) popup campaigns:', [o.text_content() for o in pop.query_selector_all('#campaign option')], '| who:', pop.text_content('#who'))
+        pop.screenshot(path=os.path.join(tmp, 'popup.png'))
         pop.close()
 
         # 3) Upload while recording, change campaign mid-call, stop, server processes it.
         page = ctx.new_page(); page.goto(PAGE)
         ctx.new_cdp_session(page).send('Browser.setDownloadBehavior', {'behavior': 'default'})
-        base = toggle_start(sw, page, {'serverId': 'k', 'campaignId': C1, 'interviewee': 'Ada'})
+        base = toggle_start(sw, page, {'serverId': SID, 'campaignId': C1, 'interviewee': 'Ada'})
         for t in range(6):
             time.sleep(5)
             st = ext_status(sw)
@@ -171,7 +184,7 @@ try:
 
         # 4) Server down for part of the call: chunks wait locally, then upload when it's back.
         page2 = ctx.new_page(); page2.goto(PAGE + '?2')
-        base2 = toggle_start(sw, page2, {'serverId': 'k', 'campaignId': C1})
+        base2 = toggle_start(sw, page2, {'serverId': SID, 'campaignId': C1})
         time.sleep(6)
         server_stop()
         time.sleep(20)
@@ -189,7 +202,7 @@ try:
 
         # 5) Recorder crashes mid-call: the next start of the recorder uploads what was saved and finishes the call.
         page3 = ctx.new_page(); page3.goto(PAGE + '?3')
-        base3 = toggle_start(sw, page3, {'serverId': 'k', 'campaignId': C1})
+        base3 = toggle_start(sw, page3, {'serverId': SID, 'campaignId': C1})
         time.sleep(25)
         call3 = next(u for u in ext_status(sw)['uploads'] if u['base'] == base3)['callId']
         sw.evaluate("chrome.offscreen.closeDocument()")

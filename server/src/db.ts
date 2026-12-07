@@ -96,6 +96,17 @@ CREATE TABLE IF NOT EXISTS keys (
   last_used_at TEXT,
   revoked_at TEXT
 );
+CREATE TABLE IF NOT EXISTS invites (
+  id TEXT PRIMARY KEY,
+  token_hash TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  scope TEXT NOT NULL,
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  accepted_at TEXT,
+  key_id TEXT
+);
 CREATE TABLE IF NOT EXISTS jobs (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   call_id TEXT NOT NULL REFERENCES calls(id) ON DELETE CASCADE,

@@ -9,6 +9,9 @@ over a REST API and MCP.
 - **Projects and campaigns.** A project holds standing context; a campaign holds research goals, an optional success
   test and summary template. Each summary covers pains, workarounds, requests, verbatim quotes with timestamps,
   willingness to pay, follow-ups, a verdict against the success test and what the call didn't answer.
+- **Team setup in a link.** Admins invite people from the dashboard; the invite link signs them in and gives them
+  copy-paste setup for the extension and Claude (MCP). Roles: admin, member, integration (apps).
+- **Dashboard** at `/app`: campaigns and goals, calls with summary, transcript search and audio, team.
 - **Chrome extension.** Records the call tab and your mic as two tracks (so speakers are known without diarization) and
   uploads while you talk; survives network drops and crashes.
 - **Agents.** MCP tools: `campaigns`, `calls`, `call_summary`, `campaign_summaries` (for synthesis across a campaign),
@@ -17,11 +20,12 @@ over a REST API and MCP.
   same bucket as the audio. ElevenLabs or Deepgram for transcription, Claude for summaries.
 
 **Set it up:** [docs/setup.md](docs/setup.md) (written so a coding agent can follow it).
+**Use it from your own app:** [docs/integrating.md](docs/integrating.md).
 Design: [DESIGN.md](DESIGN.md). Extension: [extension/README.md](extension/README.md).
 
 ## API
-`Authorization: Bearer <key>`. Keys: `admin` (everything), `integration` (everything but keys), `recorder` (list
-campaigns, upload and edit its own calls).
+`Authorization: Bearer <key>`. Keys: `admin` (everything), `integration` (apps: all data, no team), `member` (a person:
+reads everything, edits campaigns, changes only their own calls), `recorder` (upload-only).
 
 | | |
 |---|---|
@@ -37,6 +41,8 @@ campaigns, upload and edit its own calls).
 | `GET /calls/:id/media/:track` | The audio |
 | `GET /search?q=&campaign=&project=` | Full-text search across transcripts |
 | `GET/POST /keys`, `DELETE /keys/:id`, `GET /me` | Keys (admin only), and who a key belongs to |
+| `GET/POST /invites`, `DELETE /invites/:id` | Invites (admin). `POST /invites/:token/peek` and `/accept` need no key |
+| `GET /info`, `GET /extension.zip`, `/app`, `/join/:token` | Public: org name and versions, the extension, the dashboard |
 | `POST /mcp` | MCP (Streamable HTTP); integration or admin key |
 
 ## Develop

@@ -290,3 +290,57 @@ test("silent audio fails once, with a clear error", async () => {
   const jobs = ctx.db.query<{ attempts: number }, [string]>("SELECT attempts FROM jobs WHERE call_id = ?").all(r.body.id);
   expect(jobs).toEqual([{ attempts: 1 }]);
 });
+
+describe("members and invites", () => {
+  const post = (path: string, body?: unknown) =>
+    app(new Request(`http://x${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined }));
+
+  test("invite → peek → accept once → member key", async () => {
+    expect((await call("POST", "/invites", integration, { name: "Alice" })).status).toBe(403);
+    const inv = (await call("POST", "/invites", admin, { name: "Alice" })).body;
+    expect(inv.scope).toBe("member");
+    const token = inv.url.split("/join/")[1];
+    const peek = await post(`/invites/${token}/peek`);
+    expect(await peek.json()).toMatchObject({ name: "Alice", scope: "member", org: "callnotes" });
+    const acc = await post(`/invites/${token}/accept`);
+    expect(acc.status).toBe(201);
+    const got = await acc.json();
+    expect(got).toMatchObject({ name: "Alice", scope: "member" });
+    expect((await post(`/invites/${token}/accept`)).status).toBe(404); // single use
+    expect((await call("GET", "/me", got.key)).body.name).toBe("Alice");
+    expect((await call("GET", "/invites", admin)).body[0].accepted_at).toBeTruthy();
+  });
+
+  test("members read everything, edit campaigns, change only their own calls", async () => {
+    const inv = (await call("POST", "/invites", admin, { name: "Bob", scope: "member" })).body;
+    const key = (await (await post(`/invites/${inv.url.split("/join/")[1]}/accept`)).json()).key;
+    const all = (await call("GET", "/calls", key)).body;
+    expect(all.length).toBeGreaterThan(1); // sees calls others made
+    expect((await call("GET", "/search?q=GPUs", key)).status).toBe(200);
+    expect((await call("PATCH", `/campaigns/${campaignId}`, key, { goals: "Do teams render browser video server-side with a GPU need?" })).status).toBe(200);
+    const other = all[0].id;
+    expect((await call("PATCH", `/calls/${other}`, key, { title: "x" })).status).toBe(403);
+    expect((await call("POST", `/calls/${other}/notes`, key, { text: "member note" })).status).toBe(201);
+    const mine = (await call("POST", "/calls/import", key, { transcript: "A: hi" })).body.id;
+    expect((await call("PATCH", `/calls/${mine}`, key, { title: "mine" })).status).toBe(200);
+    expect((await call("DELETE", `/calls/${mine}`, key)).status).toBe(200);
+    expect((await call("GET", "/keys", key)).status).toBe(403);
+  });
+
+  test("info and dashboard are public; expired or bad invites fail", async () => {
+    const info = await (await app(new Request("http://x/info"))).json();
+    expect(info).toMatchObject({ org: "callnotes", version: expect.any(String) });
+    expect(info.extension_version).toMatch(/^\d+\.\d+/);
+    const page = await app(new Request("http://x/join/whatever"));
+    expect(page.headers.get("content-type")).toContain("text/html");
+    expect((await app(new Request("http://x/static/../src/config.ts"))).status).not.toBe(200);
+    expect((await post("/invites/nope/accept")).status).toBe(404);
+  });
+
+  test("extension zip is served", async () => {
+    const res = await app(new Request("http://x/extension.zip"));
+    expect(res.status).toBe(200);
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    expect([bytes[0], bytes[1]]).toEqual([0x50, 0x4b]); // "PK"
+  });
+});

@@ -41,7 +41,7 @@ async function showIdle(last) {
   };
   $('server').onchange = onServer;
   onServer();
-  if (!servers.length) msg('Add your callnotes server in Settings to upload calls. Without one, recordings are saved to Downloads.');
+  if (!servers.length) msg('Add your team\'s server in Settings (paste the link from your invite) to upload calls. Without one, recordings are saved to Downloads.');
 }
 
 function showLive() {
@@ -49,9 +49,9 @@ function showLive() {
   $('live').hidden = false;
   const up = state.uploads.find((u) => u.base === state.rec.base);
   const tick = () => {
-    const secs = (Date.now() - state.rec.t0) / 1000;
-    $('liveinfo').textContent = `Recording ${fmt(secs)}` + (state.rec.server ? ` · uploading to ${state.rec.server}` +
-      (up ? ` (${up.sent} sent${up.pending ? `, ${up.pending} waiting` : ''})` : '') : ' · saving to this computer');
+    $('elapsed').textContent = fmt((Date.now() - state.rec.t0) / 1000);
+    $('liveinfo').textContent = state.rec.server ? `Uploading to ${state.rec.server}` +
+      (up ? ` · ${up.sent} chunks sent${up.pending ? `, ${up.pending} waiting` : ''}` : '') : 'Saving to this computer';
   };
   tick();
   setInterval(tick, 1000);
@@ -74,11 +74,11 @@ function showLive() {
 function showUploads() {
   const waiting = state.uploads.filter((u) => u.stopped);
   if (!waiting.length) return;
-  $('uploads').innerHTML = '<div class="up"><b>Finishing uploads</b>' + waiting.map((u) => `
-    <div style="margin-top:6px">${esc(u.base.split('/').pop())} → ${esc(u.server)}: ${u.pending} chunks left
+  $('uploads').innerHTML = waiting.map((u) => `<div class="card">
+    <strong>Finishing upload</strong> to ${esc(u.server)}: ${u.pending} chunks left
     ${u.error ? `<div class="err">${esc(u.error)}</div>` : ''}
-    <div class="row"><button class="secondary" data-retry>Retry now</button>
-    <button class="secondary" data-abandon="${esc(u.base)}">Save to Downloads instead</button></div></div>`).join('') + '</div>';
+    <div class="row" style="margin-top:0.4rem"><button class="secondary outline" data-retry>Retry now</button>
+    <button class="secondary outline" data-abandon="${esc(u.base)}">Save to Downloads</button></div></div>`).join('');
   $('uploads').querySelectorAll('[data-retry]').forEach((b) => b.onclick = async () => { await toBg('retry'); location.reload(); });
   $('uploads').querySelectorAll('[data-abandon]').forEach((b) => b.onclick = async () => {
     await toBg('abandon', { base: b.dataset.abandon }); location.reload();
@@ -105,10 +105,43 @@ $('record').onclick = async () => {
 };
 $('stop').onclick = async () => { await toBg('stop'); window.close(); };
 
+// Newer extension on a server? Its /info says which version it serves.
+const newer = (a, b) => {
+  const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number);
+  for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0);
+  return false;
+};
+async function checkUpdate() {
+  const mine = chrome.runtime.getManifest().version;
+  for (const s of servers) {
+    try {
+      const info = await (await fetch(`${s.url.replace(/\/+$/, '')}/info`)).json();
+      if (info.extension_version && newer(info.extension_version, mine)) {
+        $('update').hidden = false;
+        $('update').innerHTML = `<strong>Update available</strong> (${esc(info.extension_version)}, you have ${esc(mine)}).
+          <a href="${esc(s.url.replace(/\/+$/, ''))}/extension.zip" target="_blank">Download</a>, unzip over your current folder,
+          then click reload on callnotes in <code>chrome://extensions</code>.`;
+        return;
+      }
+    } catch {}
+  }
+}
+
+function showWho() {
+  const s = servers.find((x) => x.id === ($('server').value || state?.uploads?.[0]?.serverId)) || servers[0];
+  if (!s) return;
+  $('who').textContent = s.user ? `${s.user} · ${s.name}` : s.name;
+  $('dash').hidden = false;
+  $('dash').href = `${s.url.replace(/\/+$/, '')}/app`;
+}
+
 (async () => {
   const stored = await chrome.storage.local.get(['servers', 'last']);
   servers = stored.servers || [];
   state = await toBg('status');
   if (state?.rec) showLive(); else await showIdle(stored.last);
   showUploads();
+  showWho();
+  $('server').addEventListener('change', showWho);
+  checkUpdate();
 })();

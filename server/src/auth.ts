@@ -1,8 +1,10 @@
 import type { Database } from "bun:sqlite";
 import { newId, now } from "./db";
 
-export type Scope = "admin" | "integration" | "recorder";
-export const SCOPES: Scope[] = ["admin", "integration", "recorder"];
+// admin: everything incl. people. integration: apps (all data, no people). member: a person (reads everything, records
+// and edits their own calls, edits campaigns, MCP). recorder: upload-only (older setups).
+export type Scope = "admin" | "integration" | "member" | "recorder";
+export const SCOPES: Scope[] = ["admin", "integration", "member", "recorder"];
 
 export interface KeyRow {
   id: string;
@@ -62,4 +64,60 @@ export function authenticate(db: Database, req: Request): KeyRow | null {
 
 export function hasAnyAdmin(db: Database): boolean {
   return !!db.query("SELECT 1 FROM keys WHERE scope = 'admin' AND revoked_at IS NULL").get();
+}
+
+// ---------- invites: single-use links that become a key when accepted ----------
+
+export interface InviteRow {
+  id: string;
+  name: string;
+  scope: Scope;
+  created_by: string;
+  created_at: string;
+  expires_at: string;
+  accepted_at: string | null;
+  key_id: string | null;
+}
+
+const INVITE_DAYS = 7;
+
+export function createInvite(db: Database, name: string, scope: Scope, createdBy: string): { invite: InviteRow; token: string } {
+  if (!SCOPES.includes(scope)) throw new Error(`scope must be one of ${SCOPES.join(", ")}`);
+  if (!name.trim()) throw new Error("name is required");
+  const token = Buffer.from(crypto.getRandomValues(new Uint8Array(18))).toString("base64url");
+  const id = newId("inv");
+  const expires = new Date(Date.now() + INVITE_DAYS * 86400_000).toISOString();
+  db.query(
+    "INSERT INTO invites (id, token_hash, name, scope, created_by, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+  ).run(id, sha256(token), name.trim(), scope, createdBy, now(), expires);
+  return { invite: getInvite(db, id)!, token };
+}
+
+export const getInvite = (db: Database, id: string) =>
+  db.query<InviteRow, [string]>("SELECT id, name, scope, created_by, created_at, expires_at, accepted_at, key_id FROM invites WHERE id = ?").get(id);
+
+export const listInvites = (db: Database) =>
+  db.query<InviteRow, []>("SELECT id, name, scope, created_by, created_at, expires_at, accepted_at, key_id FROM invites ORDER BY created_at DESC").all();
+
+export const deleteInvite = (db: Database, id: string) =>
+  db.query("DELETE FROM invites WHERE id = ? AND accepted_at IS NULL").run(id).changes > 0;
+
+/** Looks up an open invite by its token (for the join page), without accepting it. */
+export function peekInvite(db: Database, token: string): InviteRow | null {
+  return db
+    .query<InviteRow, [string, string]>(
+      "SELECT id, name, scope, created_by, created_at, expires_at, accepted_at, key_id FROM invites WHERE token_hash = ? AND accepted_at IS NULL AND expires_at > ?",
+    )
+    .get(sha256(token), now());
+}
+
+/** Accepts an invite once: creates the key and returns its secret. */
+export function acceptInvite(db: Database, token: string): { key: KeyRow; secret: string } | null {
+  return db.transaction(() => {
+    const inv = peekInvite(db, token);
+    if (!inv) return null;
+    const { key, secret } = createKey(db, inv.name, inv.scope);
+    db.query("UPDATE invites SET accepted_at = ?, key_id = ? WHERE id = ?").run(now(), key.id, inv.id);
+    return { key, secret };
+  })();
 }

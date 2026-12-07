@@ -30,6 +30,12 @@ export const config = {
   llmModel: env("LLM_MODEL", "claude-opus-5-5"),
   llmEffort: env("LLM_EFFORT", "high") as "low" | "medium" | "high" | "xhigh" | "max",
 
+  // Shown in the extension and dashboard. PUBLIC_URL defaults to https://DOMAIN.
+  orgName: env("ORG_NAME", "callnotes"),
+  publicUrl: (env("PUBLIC_URL") || (process.env.DOMAIN ? `https://${process.env.DOMAIN}` : `http://localhost:${env("PORT", "8080")}`)).replace(/\/+$/, ""),
+  webDir: env("WEB_DIR", new URL("../../web", import.meta.url).pathname),
+  extensionDir: env("EXTENSION_DIR", new URL("../../extension", import.meta.url).pathname),
+
   webhookUrl: env("WEBHOOK_URL"),
   maxUploadBytes: Number(env("MAX_UPLOAD_MB", "512")) * 1024 * 1024,
   workerPollMs: Number(env("WORKER_POLL_MS", "2000")),
