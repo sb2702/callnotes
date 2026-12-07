@@ -49,7 +49,7 @@ beforeAll(async () => {
       success_test: "≥4 of 10 teams fit",
     })
   ).body.id;
-  const p2 = (await call("POST", "/projects", integration, { name: "Katana" })).body.id;
+  const p2 = (await call("POST", "/projects", integration, { name: "Podcast app" })).body.id;
   otherCampaignId = (await call("POST", "/campaigns", integration, { project_id: p2, name: "White-label B2B", goals: "Do agencies want white-label editing?" })).body.id;
 });
 
@@ -126,7 +126,7 @@ describe("extension flow: chunked two-track upload", () => {
 describe("imports", () => {
   test("transcript import, untagged → suggested campaign, retag re-summarizes", async () => {
     const r = await call("POST", "/calls/import", integration, {
-      title: "Xillion",
+      title: "Acme call",
       occurred_at: "2026-11-17",
       transcript: "[00:01] Sam: How do you render today?\n[00:05] Jo: Headless Chrome on Linux, it's slow\nand flaky.\nSam: Thanks",
     });
@@ -262,6 +262,8 @@ describe("mcp", () => {
 
     const all = await tool("campaign_summaries", { campaign_id: campaignId });
     expect(all.text).toContain("## Verdicts so far");
+    expect(all.text).not.toContain("## System"); // brief by default: no written summaries
+    expect((await tool("campaign_summaries", { campaign_id: campaignId, detail: "full" })).text).toContain("## System");
 
     const tr = await tool("transcript", { call_id: callId, query: "GPUs", context: 0 });
     expect(tr.text).toContain("GPUs");

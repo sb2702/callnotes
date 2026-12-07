@@ -7,7 +7,7 @@ type Args = Record<string, unknown>;
 const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26"];
 
 const INSTRUCTIONS = `callnotes holds this organization's customer research calls: transcripts and structured summaries, grouped into projects and campaigns (a campaign = research goals, e.g. "Customer discovery").
-Start with campaigns() to see what's being researched, then calls(campaign_id) for the list. For a whole campaign, campaign_summaries(campaign_id) gives every call's summary in one go: use it when planning or looking for patterns across interviews. Use call_summary(call_id) for one call, and transcript(call_id, query) to check what was actually said; quote from the transcript, not from memory. search(text) finds words across all transcripts.
+Start with campaigns() to see what's being researched, then calls(campaign_id) for the list. For a whole campaign, campaign_summaries(campaign_id) gives every call's key points in one go (detail "full" adds the written summaries; use it for small campaigns): use it when planning or looking for patterns across interviews. Use call_summary(call_id) for one call, and transcript(call_id, query) to check what was actually said; quote from the transcript, not from memory. search(text) finds words across all transcripts.
 Summaries are machine-written from speech recognition; when a detail matters, check the transcript.`;
 
 const str = (description: string) => ({ type: "string", description });
@@ -39,8 +39,15 @@ const TOOLS = [
   {
     name: "campaign_summaries",
     description:
-      "Every summarized call in a campaign, oldest first, in one document. Use for synthesis: patterns, how many fit the success test, what's still unanswered.",
-    inputSchema: { type: "object", properties: { campaign_id: str("The campaign id.") }, required: ["campaign_id"] },
+      "Every summarized call in a campaign, oldest first, in one document. Use for synthesis: patterns, how many fit the success test, what's still unanswered. Default detail 'brief' (key fields per call, fits large campaigns); 'full' adds each call's written summary.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        campaign_id: str("The campaign id."),
+        detail: { type: "string", enum: ["brief", "full"], description: "brief (default) or full." },
+      },
+      required: ["campaign_id"],
+    },
   },
   {
     name: "transcript",
@@ -109,11 +116,11 @@ function callHeader(c: Record<string, any>): string {
   return `## ${who} · ${date(c.occurred_at)}${dur}\ncall_id ${c.id} · ${campaign}${suggested} · status ${c.status}${c.error ? ` (${c.error})` : ""} · source ${c.source}${c.title ? ` · "${c.title}"` : ""}`;
 }
 
-function summaryText(s: Summary): string {
+function summaryText(s: Summary, brief = false): string {
   const quotes = s.quotes.map((q) => `- "${q.text}" (${q.speaker}${fmtTime(q.at_seconds) ? `, ${fmtTime(q.at_seconds)}` : ""})`);
   return [
     `**One line:** ${s.one_line}\n**Success test:** ${s.success_test.verdict}: ${s.success_test.reason}`,
-    s.summary_markdown,
+    brief ? "" : s.summary_markdown,
     list("Pains", s.pains),
     list("Workarounds", s.workarounds),
     list("Requests", s.requests),
@@ -212,7 +219,8 @@ export function makeMcp(api: Api) {
       for (const r of rows) {
         const c = await call(auth, "GET", `/calls/${encodeURIComponent(r.id)}`);
         if (c.summary) verdicts[c.summary.data.success_test.verdict] = (verdicts[c.summary.data.success_test.verdict] ?? 0) + 1;
-        out.push(`${callHeader(c)}\n\n${c.summary ? summaryText(c.summary.data) : `No summary yet (status ${c.status}).`}`);
+        const brief = a.detail !== "full";
+        out.push(`${callHeader(c)}\n\n${c.summary ? summaryText(c.summary.data, brief) : `No summary yet (status ${c.status}).`}`);
       }
       if (Object.keys(verdicts).length) {
         out[0] += `\n## Verdicts so far\n${Object.entries(verdicts).map(([k, v]) => `${k}: ${v}`).join(", ")}`;

@@ -25,7 +25,7 @@ function render() {
     const div = document.createElement('div');
     div.className = 'server';
     div.innerHTML = `
-      <label>Name</label><input data-f="name" placeholder="Katana">
+      <label>Name</label><input data-f="name" placeholder="Acme">
       <label>Server URL</label><input data-f="url" placeholder="https://user-research.example.com">
       <label>Recorder key</label><input data-f="key" type="password" placeholder="cn_…">
       <button data-test>Test</button> <button data-remove>Remove</button> <span data-status></span>`;

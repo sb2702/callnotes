@@ -132,7 +132,7 @@ try:
         sw = ctx.service_workers[0] if ctx.service_workers else ctx.wait_for_event('serviceworker')
         assert ext_id in sw.url
         ctx.grant_permissions(['microphone'])
-        sw.evaluate(f"chrome.storage.local.set({{servers: [{{id: 'k', name: 'Katana', url: '{URL}', key: '{REC}'}}]}})")
+        sw.evaluate(f"chrome.storage.local.set({{servers: [{{id: 'k', name: 'Acme', url: '{URL}', key: '{REC}'}}]}})")
 
         # 1) Options page: test the server connection.
         opt = ctx.new_page(); opt.goto(f'chrome-extension://{ext_id}/options.html')

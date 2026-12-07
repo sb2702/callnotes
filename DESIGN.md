@@ -1,6 +1,6 @@
 # callnotes: design
 
-_2026-12-06. Server, MCP and extension built; server deployed for Katana. Built-in UI not yet._
+_2026-12-06. Server, MCP and extension built; Built-in UI not yet._
 
 ## Why
 Customer discovery means many calls, then hours of re-listening and note-taking. callnotes does the manual part: a call
