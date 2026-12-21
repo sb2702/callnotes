@@ -10,6 +10,26 @@ export interface Storage {
   del(key: string): Promise<void>;
 }
 
+const code = (e: unknown) => String((e as { code?: unknown })?.code ?? "");
+
+/** The object isn't there: a delete of it has nothing left to do. */
+export const isMissing = (e: unknown) => ["NoSuchKey", "ENOENT"].includes(code(e));
+
+// Dropped connections and server-side hiccups; never NoSuchKey, AccessDenied or other answers that won't change.
+const TRANSIENT = ["ConnectionClosed", "ConnectionRefused", "ConnectionReset", "ECONNRESET", "ECONNREFUSED", "ETIMEDOUT", "EPIPE", "Timeout", "RequestTimeout", "InternalError", "ServiceUnavailable", "SlowDown"];
+
+/** Runs fn, retrying transient storage errors after each delay (ms). */
+export async function withRetry<T>(fn: () => Promise<T>, delays = [200, 1000, 3000]): Promise<T> {
+  for (let i = 0; ; i++) {
+    try {
+      return await fn();
+    } catch (e) {
+      if (i >= delays.length || !TRANSIENT.includes(code(e))) throw e;
+      await Bun.sleep(delays[i]);
+    }
+  }
+}
+
 class S3Storage implements Storage {
   private client: S3Client;
   constructor() {
@@ -24,13 +44,13 @@ class S3Storage implements Storage {
   }
   private k = (key: string) => config.s3.prefix + key;
   async put(key: string, data: Uint8Array | ArrayBuffer | Blob, contentType?: string) {
-    await this.client.write(this.k(key), data, { type: contentType });
+    await withRetry(() => this.client.write(this.k(key), data, { type: contentType }));
   }
   async get(key: string) {
-    return new Uint8Array(await this.client.file(this.k(key)).arrayBuffer());
+    return new Uint8Array(await withRetry(() => this.client.file(this.k(key)).arrayBuffer()));
   }
   async del(key: string) {
-    await this.client.delete(this.k(key));
+    await withRetry(() => this.client.delete(this.k(key)));
   }
 }
 

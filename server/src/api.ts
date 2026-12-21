@@ -9,6 +9,7 @@ import { makeMcp } from "./mcp";
 import { getGrant, handleOAuth, keyForAccessToken, listGrants, revokeGrant } from "./oauth";
 import { enqueue, getCall, getSegments, saveSegments, type CallRow, type Ctx } from "./pipeline";
 import type { Segment } from "./providers/transcribe";
+import { isMissing } from "./storage";
 
 class HttpError extends Error {
   constructor(
@@ -359,22 +360,25 @@ export function makeApp(ctx: Ctx) {
     const call = callFor(p.id, key, true);
     if (call.status !== "uploading") throw new HttpError(409, `call is ${call.status}, not uploading`);
     const tracks = db
-      .query<{ track: string; content_type: string }, [string]>("SELECT track, content_type FROM media WHERE call_id = ?")
+      .query<{ track: string; content_type: string; storage_key: string; complete: number }, [string]>(
+        "SELECT track, content_type, storage_key, complete FROM media WHERE call_id = ?",
+      )
       .all(call.id);
     if (tracks.length === 0) throw bad("no media uploaded");
-    for (const t of tracks) {
-      const ns = db
+    const chunksOf = (track: string) =>
+      db
         .query<{ n: number }, [string, string]>("SELECT n FROM media_chunks WHERE call_id = ? AND track = ? ORDER BY n")
-        .all(call.id, t.track)
+        .all(call.id, track)
         .map((r) => r.n);
+    // A track assembled by an earlier attempt is kept; only its leftover chunks are cleaned up below.
+    const todo = tracks.filter((t) => !(t.complete && t.storage_key));
+    for (const t of todo) {
+      const ns = chunksOf(t.track);
       const missing = ns.length ? Array.from({ length: ns[ns.length - 1] + 1 }, (_, i) => i).filter((i) => !ns.includes(i)) : [];
       if (missing.length) throw new HttpError(409, `track ${t.track} is missing chunks ${missing.slice(0, 20).join(", ")}`);
     }
-    for (const t of tracks) {
-      const ns = db
-        .query<{ n: number }, [string, string]>("SELECT n FROM media_chunks WHERE call_id = ? AND track = ? ORDER BY n")
-        .all(call.id, t.track)
-        .map((r) => r.n);
+    for (const t of todo) {
+      const ns = chunksOf(t.track);
       const parts = await Promise.all(ns.map((n) => storage.get(chunkKey(call.id, t.track, n))));
       const blob = new Blob(parts, { type: t.content_type });
       const storageKey = `calls/${call.id}/${t.track}.${EXT[t.content_type] ?? "bin"}`;
@@ -385,11 +389,23 @@ export function makeApp(ctx: Ctx) {
         call.id,
         t.track,
       );
-      for (const n of ns) await storage.del(chunkKey(call.id, t.track, n));
-      db.query("DELETE FROM media_chunks WHERE call_id = ? AND track = ?").run(call.id, t.track);
     }
     db.query("UPDATE calls SET status = 'transcribing', updated_at = ? WHERE id = ?").run(now(), call.id);
     enqueue(db, call.id, "transcribe");
+    // Best effort: a chunk that fails to delete keeps its row, so deleting the call can still remove it.
+    for (const t of tracks) {
+      for (const n of chunksOf(t.track)) {
+        try {
+          await storage.del(chunkKey(call.id, t.track, n));
+        } catch (e) {
+          if (!isMissing(e)) {
+            console.error(`chunk cleanup failed: ${chunkKey(call.id, t.track, n)}`, e);
+            continue;
+          }
+        }
+        db.query("DELETE FROM media_chunks WHERE call_id = ? AND track = ? AND n = ?").run(call.id, t.track, n);
+      }
+    }
     return json(getCall(db, call.id));
   });
 
