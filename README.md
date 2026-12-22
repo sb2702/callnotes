@@ -33,7 +33,7 @@ reads everything, edits campaigns, changes only their own calls), `recorder` (up
 | `GET/POST /projects`, `GET/PATCH /projects/:id` | Project: `name`, `context` |
 | `GET/POST /campaigns`, `GET/PATCH /campaigns/:id` | Campaign: `project_id`, `name`, `goals`, `template`, `success_test`, `status` (`active`/`closed`) |
 | `GET /calls?campaign=&project=&status=&since=&untagged=true` | Calls with `one_line` and success-test `verdict` |
-| `POST /calls/import` | One request: multipart with `file` (one mixed recording), or `them` + `me`, or `speakers` (one file per named person, below), or `transcript` text (JSON also works). Fields: `campaign_id`, `title`, `interviewee`, `company`, `interviewer`, `occurred_at`, `started_at`, `notes`, `source`; optional `external_media` and `timeline` with any input (below) |
+| `POST /calls/import` | One request: multipart with `file` (one mixed recording), or `them` + `me`, or `speakers` (one file per named person, below), or `transcript` text (JSON also works). Fields: `campaign_id`, `title`, `interviewee`, `company`, `interviewer`, `occurred_at`, `started_at`, `notes`, `source`; optional `external_media` and `timeline` with any input (below), and `external_id` (below). A repeat with a known `external_id` returns that call with 200 instead of 201 |
 | `POST /calls` → `PUT /calls/:id/media/:track/chunks/:n` → `POST /calls/:id/complete` | Chunked, resumable upload (the extension). `input`: `tracks` (`them`, `me`) or `mixed` |
 | `GET/PATCH/DELETE /calls/:id` | Changing `campaign_id` re-summarizes against the new campaign. `GET` includes `external_media` |
 | `POST /calls/:id/external-media`, `DELETE /calls/:id/external-media/:mid` | Add external files (one object or a list) or remove one (below) |
@@ -51,12 +51,20 @@ reads everything, edits campaigns, changes only their own calls), `recorder` (up
 | `GET /authorize`, `POST /token`, `POST /register` | OAuth 2.1: consent page, tokens (PKCE S256, rotated refresh tokens), dynamic client registration. Client ID metadata documents work too |
 | `GET /oauth/grants` (`?all=true` admin), `DELETE /oauth/grants/:id` | Apps connected over OAuth: your own, or everyone's for an admin |
 
+### Importing once: `external_id`
+An integration that might send the same call twice (a retry after a timeout or a crash) passes its own id for the call
+as `external_id` on `POST /calls/import`: free text up to 200 characters, unique within this deployment, e.g.
+`meet:<org>/<recording id>`. If a call with that `external_id` exists, the import returns it with 200 and stores and
+transcribes nothing; otherwise it creates the call as usual (201). Two copies sent at once still make one call. A
+recorder key can't reach another key's call this way (409). `GET /calls/:id` returns `external_id`.
+
 ### Per-speaker tracks
 For apps that record each participant separately (a meeting app with its own media server): one audio file per
 person, each transcribed without diarization, labelled with that person's name and merged by time. Send every file as
 its own part, plus a `speakers` field: a JSON array of `{"file": "<part name>", "name": "<display name>", "offset":
-<seconds from the start of the meeting, optional, default 0>}`, one entry per file part. Names are unique within a
-call; up to 50 tracks. A track with no speech (someone who never talked) is skipped; the call fails only if all are
+<seconds from the start of the meeting, optional, default 0>}`, one entry per file part. One person recorded in
+several files (a rejoin, a new recording after a device change) sends each file with the same name: all their lines
+carry that name, and the dashboard plays whichever of their files a line is in. Up to 50 tracks. A track with no speech (someone who never talked) is skipped; the call fails only if all are
 silent. If `interviewer` matches a name, that person is our side (`user_speaker`). Use `--form-string` for the JSON so
 curl doesn't read `;` or `@` in names.
 

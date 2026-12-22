@@ -31,6 +31,7 @@ export interface CallRow {
   language: string;
   duration_s: number | null;
   started_at: string | null;
+  external_id: string | null;
   created_by_key: string;
   created_at: string;
   updated_at: string;
@@ -330,7 +331,20 @@ export function buildPrompt(db: Database, call: CallRow, segments: Segment[]): s
   } else if (call.input === "speakers") {
     const tracks = speakerTracks(db, call.id);
     const ours = ourSpeaker(call, tracks);
-    const who = tracks.map((t) => `- ${t.speaker}${t.offset_s > 0 ? ` (joined at ${fmtTime(t.offset_s)})` : ""}`).join("\n");
+    // One line per person; someone recorded in several files is listed once, from their first file.
+    const first = new Map<string, number>();
+    for (const t of tracks) {
+      const k = t.speaker.toLowerCase();
+      if (!first.has(k) || t.offset_s < first.get(k)!) first.set(k, t.offset_s);
+    }
+    const listed = new Set<string>();
+    const who = tracks
+      .filter((t) => !listed.has(t.speaker.toLowerCase()) && listed.add(t.speaker.toLowerCase()))
+      .map((t) => {
+        const at = first.get(t.speaker.toLowerCase())!;
+        return `- ${t.speaker}${at > 0 ? ` (joined at ${fmtTime(at)})` : ""}`;
+      })
+      .join("\n");
     speakers =
       `Each speaker label is a named participant, recorded on their own microphone: one voice per name, so attribution is exact. ` +
       `A participant with no lines didn't speak. This may be an internal team meeting rather than an interview: don't assume there is an interviewee; leave the interviewee fields empty if nobody is one.\n\nParticipants:\n${who}\n\n` +

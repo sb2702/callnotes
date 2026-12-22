@@ -38,10 +38,14 @@ Every request: `Authorization: Bearer <key>`. Errors are `{"error": "..."}` with
 **One file per person** (a meeting app that records each participant separately): send each file as its own part and
 a `speakers` JSON field listing every part once, `[{"file": "<part name>", "name": "<display name>", "offset": <seconds
 from the start of the meeting; optional, default 0>}]`. Each file is transcribed without diarization, its lines get
-the person's name and are shifted by the offset, and all tracks are merged by time. Names must be unique within the
-call; at most 50 tracks; offsets ≥ 0; anything else is a 400 with the reason. Tracks with no speech are skipped (the
-call fails only if every track is silent). If `interviewer` is one of the names, that person is our side; nothing
+the person's name and are shifted by the offset, and all tracks are merged by time. One person in several files (a
+rejoin) sends each with the same name; every file part is listed once; at most 50 tracks; offsets ≥ 0; anything else
+is a 400 with the reason. Tracks with no speech are skipped (the call fails only if every track is silent). If `interviewer` is one of the names, that person is our side; nothing
 assumes an interviewee, so internal meetings work too. The request must fit in `MAX_UPLOAD_MB` (default 512).
+
+**Send it once, safely:** add `external_id`, your own stable id for the call (≤ 200 characters, e.g.
+`meet:<org>/<recording id>`). A repeat with the same `external_id` returns the existing call with 200 instead of
+creating a second one (201), so retrying after a lost response is safe.
 
 ```sh
 curl -X POST https://callnotes.example.com/calls/import -H "Authorization: Bearer $KEY" \

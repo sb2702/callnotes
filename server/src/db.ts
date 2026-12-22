@@ -191,6 +191,7 @@ const ADDED_COLUMNS: [string, string, string][] = [
   ["media", "speaker", "TEXT NOT NULL DEFAULT ''"], // the person on a per-speaker track (input "speakers")
   ["media", "offset_s", "REAL NOT NULL DEFAULT 0"], // when that track starts, in seconds from the start of the call
   ["calls", "started_at", "TEXT"], // the exact instant the call started (ISO 8601): time 0 of the transcript
+  ["calls", "external_id", "TEXT"], // the importing system's id for the call; an import with a known one is not repeated
 ];
 
 function addMissingColumns(db: Database) {
@@ -206,6 +207,8 @@ export function openDb(path = config.dbPath): Database {
   db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;");
   db.exec(SCHEMA);
   addMissingColumns(db);
+  // After addMissingColumns, which adds the column to older databases. NULLs (calls without one) never collide.
+  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS calls_external_id ON calls(external_id) WHERE external_id IS NOT NULL");
   return db;
 }
 

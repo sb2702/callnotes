@@ -157,6 +157,40 @@ describe("speakers import: one named track per person", () => {
     expect(jobs).toEqual([{ attempts: 1 }]);
   });
 
+  test("one person in several files: every track carries the name, lines merge by time, the person is listed once", async () => {
+    const form = speakersForm(
+      [
+        { file: "a", name: "Alice Smith" },
+        { file: "b", name: "Bob", offset: 1 },
+        { file: "c", name: "Alice Smith", offset: 30 }, // rejoined
+      ],
+      undefined,
+      { interviewer: "Alice Smith", campaign_id: campaignId },
+    );
+    const r = await call("POST", "/calls/import", integration, form);
+    expect(r.status).toBe(201);
+    await runPending(ctx);
+    const c = (await call("GET", `/calls/${r.body.id}`, integration)).body;
+    expect(c.status).toBe("done");
+    expect(c.media.map((m: Record<string, unknown>) => [m.track, m.speaker, m.offset_s])).toEqual([
+      ["s01", "Alice Smith", 0],
+      ["s02", "Bob", 1],
+      ["s03", "Alice Smith", 30],
+    ]);
+    expect(c.user_speaker).toBe("Alice Smith");
+    const tr = (await call("GET", `/calls/${r.body.id}/transcript`, integration)).body.segments;
+    expect(tr.map((s: { start: number; speaker: string; text: string }) => [s.start, s.speaker, s.text])).toEqual([
+      [0, "Alice Smith", "fake transcript: audio of a"],
+      [1, "Bob", "fake transcript: audio of b"],
+      [6, "Alice Smith", "we render video on GPUs and it hurts"],
+      [7, "Bob", "we render video on GPUs and it hurts"],
+      [30, "Alice Smith", "fake transcript: audio of c"],
+      [36, "Alice Smith", "we render video on GPUs and it hurts"],
+    ]);
+    const prompt: string = c.summary.data.summary_markdown;
+    expect(prompt).toContain("Participants:\n- Alice Smith\n- Bob (joined at 00:01)\n\n");
+  });
+
   test("validation errors", async () => {
     const err = async (form: FormData) => {
       const r = await call("POST", "/calls/import", integration, form);
@@ -168,7 +202,6 @@ describe("speakers import: one named track per person", () => {
     expect(await err(speakersForm([], {}))).toBe("speakers needs at least one track");
     const many = Array.from({ length: 51 }, (_, i) => ({ file: `f${i}`, name: `P${i}` }));
     expect(await err(speakersForm(many))).toBe("speakers allows at most 50 tracks");
-    expect(await err(speakersForm([{ file: "a", name: "A" }, { file: "b", name: " a " }]))).toBe('speaker names must be unique: "a" appears twice');
     expect(await err(speakersForm([{ file: "a", name: "  " }]))).toBe("speakers[0].name is required");
     expect(await err(speakersForm([{ file: "a" }]))).toBe("speakers[0].name is required");
     expect(await err(speakersForm([{ file: "a", name: "A", offset: -1 }]))).toBe("speakers[0].offset must be a number of seconds, 0 or more");
@@ -182,7 +215,7 @@ describe("speakers import: one named track per person", () => {
     expect(await err(twice)).toBe('file part "a" is sent more than once');
     // nothing was created by the rejected requests
     const failed = ctx.db.query("SELECT COUNT(*) AS n FROM calls WHERE input = 'speakers'").get() as { n: number };
-    expect(failed.n).toBe(2); // the two still-existing calls from the tests above
+    expect(failed.n).toBe(3); // the three still-existing calls from the tests above
   });
 
   test("the other inputs still work: them + me, and speakers can't be uploaded in chunks", async () => {
