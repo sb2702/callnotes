@@ -258,7 +258,7 @@ export function makeMcp(api: Api) {
           : c.input === "mixed"
             ? `Speakers are numbered by speech recognition${c.user_speaker ? `; ${c.user_speaker} = interviewer (${c.interviewer || "our side"})` : ""}.`
             : c.input === "speakers"
-              ? `Speakers are named participants, each recorded separately (one voice per name)${c.user_speaker ? `; ${c.user_speaker} = our side` : ""}: ${c.media.map((m: { speaker: string }) => m.speaker).join(", ")}.`
+              ? `Speakers are named participants, each recorded separately (one voice per name)${c.user_speaker ? `; ${c.user_speaker} = our side` : ""}: ${[...new Set(c.media.map((m: { speaker: string }) => m.speaker))].join(", ")}.`
               : "Imported as text.";
       return `${callHeader(c)}\n${speakers}\n\n${text || (a.query ? "No matches." : "No transcript yet.")}`;
     },

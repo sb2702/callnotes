@@ -54,7 +54,8 @@ interface SpeakerTrack {
 
 /**
  * Validates the `speakers` field of an import: a JSON array of {file, name, offset?}, where `file` is the name of a
- * multipart file part. Every file part must be listed once.
+ * multipart file part. Every file part must be listed once. A name may label several tracks: one person recorded in
+ * several files (a rejoin, a new recording after a device change); their lines all carry that name.
  */
 export function parseSpeakers(spec: unknown, files: Record<string, File>, repeated: Set<string>): SpeakerTrack[] {
   let list: unknown = spec;
@@ -68,7 +69,6 @@ export function parseSpeakers(spec: unknown, files: Record<string, File>, repeat
   if (!Array.isArray(list)) throw bad("speakers must be a JSON array of {file, name, offset}");
   if (list.length === 0) throw bad("speakers needs at least one track");
   if (list.length > MAX_SPEAKER_TRACKS) throw bad(`speakers allows at most ${MAX_SPEAKER_TRACKS} tracks`);
-  const names = new Set<string>();
   const used = new Set<string>();
   const out = list.map((e, i): SpeakerTrack => {
     const where = `speakers[${i}]`;
@@ -83,8 +83,6 @@ export function parseSpeakers(spec: unknown, files: Record<string, File>, repeat
     if (typeof rawName !== "string" || !rawName.trim()) throw bad(`${where}.name is required`);
     const name = rawName.trim();
     if (name.length > MAX_SPEAKER_NAME) throw bad(`${where}.name is over ${MAX_SPEAKER_NAME} characters`);
-    if (names.has(name.toLowerCase())) throw bad(`speaker names must be unique: "${name}" appears twice`);
-    names.add(name.toLowerCase());
     const offset = rawOffset === undefined || rawOffset === null ? 0 : rawOffset;
     if (typeof offset !== "number" || !Number.isFinite(offset) || offset < 0) throw bad(`${where}.offset must be a number of seconds, 0 or more`);
     return { track: `s${String(i + 1).padStart(2, "0")}`, file, name, offset };
@@ -92,6 +90,19 @@ export function parseSpeakers(spec: unknown, files: Record<string, File>, repeat
   const extra = Object.keys(files).filter((k) => !used.has(k));
   if (extra.length) throw bad(`file parts not listed in speakers: ${extra.join(", ")}`);
   return out;
+}
+
+// The importing system's own id for a call (e.g. "meet:<org>/<recording>"): unique per deployment, so an import is
+// made once however often it is sent.
+const MAX_EXTERNAL_ID = 200;
+
+export function parseExternalId(v: unknown): string | null {
+  if (v === undefined || v === null || v === "") return null;
+  if (typeof v !== "string") throw bad("external_id must be text");
+  const id = v.trim();
+  if (!id) return null;
+  if (id.length > MAX_EXTERNAL_ID) throw bad(`external_id is over ${MAX_EXTERNAL_ID} characters`);
+  return id;
 }
 
 // Time 0 of a call: transcript times, speaker track offsets and external file offsets are all seconds from this
@@ -370,7 +381,7 @@ export function makeApp(ctx: Ctx) {
     };
   };
 
-  function createCall(b: Record<string, unknown>, key: KeyRow, input: CallRow["input"], source: string): CallRow {
+  function createCall(b: Record<string, unknown>, key: KeyRow, input: CallRow["input"], source: string, externalId: string | null = null): CallRow {
     const campaignId = strField(b.campaign_id, "campaign_id") || null;
     if (campaignId) requireCampaign(campaignId);
     const startedAt = parseInstant(b.started_at, "started_at");
@@ -378,7 +389,7 @@ export function makeApp(ctx: Ctx) {
     const t = now();
     db.query(
       `INSERT INTO calls (id, campaign_id, title, interviewee, company, interviewer, occurred_at, started_at, source, input,
-        notes, status, created_by_key, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        notes, status, created_by_key, created_at, updated_at, external_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       id,
       campaignId,
@@ -395,6 +406,7 @@ export function makeApp(ctx: Ctx) {
       key.id,
       t,
       t,
+      externalId,
     );
     return getCall(db, id)!;
   }
@@ -633,6 +645,33 @@ export function makeApp(ctx: Ctx) {
       fields = await body(req);
     }
     const source = strField(fields.source, "source") || "import";
+    // An import that names its source's id for the call is made once: a repeat (a retry after a lost response)
+    // gets the existing call back with 200, and nothing is stored or transcribed again.
+    const externalId = parseExternalId(fields.external_id);
+    const existing = () => {
+      const row = externalId
+        ? db.query<{ id: string }, [string]>("SELECT id FROM calls WHERE external_id = ?").get(externalId)
+        : null;
+      if (!row) return null;
+      const c = getCall(db, row.id)!;
+      if (!isFull(key) && c.created_by_key !== key.id) throw new HttpError(409, "external_id is already used by another call");
+      return json({ ...c, external_media: externalMedia(c.id) }, 200);
+    };
+    const prior = existing();
+    if (prior) return prior;
+    // Two copies of one import arriving together: the unique index turns the second insert into a conflict, which
+    // answers with the call the first one made.
+    const newCall = (input: CallRow["input"]): CallRow | Response => {
+      try {
+        return createCall(fields, key, input, source, externalId);
+      } catch (e) {
+        if (externalId && String(e).includes("UNIQUE constraint failed: calls.external_id")) {
+          const won = existing();
+          if (won) return won;
+        }
+        throw e;
+      }
+    };
     // Optional with every input: external files (rows only) and the meeting's event log (stored here). Both are checked
     // before anything is created, so a bad request leaves nothing behind.
     const external = fields.external_media === undefined ? [] : parseExternalMedia(fields.external_media);
@@ -658,7 +697,9 @@ export function makeApp(ctx: Ctx) {
     if (fields.speakers !== undefined) {
       if (fields.transcript !== undefined) throw bad("send speakers or a transcript, not both");
       const tracks = parseSpeakers(fields.speakers, files, repeated);
-      call = createCall(fields, key, "speakers", source);
+      const made = newCall("speakers");
+      if (made instanceof Response) return made;
+      call = made;
       for (const t of tracks) {
         const type = t.file.type || "application/octet-stream";
         const storageKey = `calls/${call.id}/${t.track}.${EXT[type] ?? (t.file.name.split(".").pop() || "bin")}`;
@@ -674,7 +715,9 @@ export function makeApp(ctx: Ctx) {
     if (typeof fields.transcript !== "string" && files.transcript) fields.transcript = await files.transcript.text();
     if (typeof fields.transcript === "string" && fields.transcript.trim()) {
       const segments = parseTranscript(fields.transcript);
-      call = createCall(fields, key, "transcript", source);
+      const made = newCall("transcript");
+      if (made instanceof Response) return made;
+      call = made;
       saveSegments(db, call.id, segments);
       enqueue(db, call.id, "summarize");
     } else {
@@ -684,7 +727,9 @@ export function makeApp(ctx: Ctx) {
           ? Object.entries(files).filter(([k]) => k === "them" || k === "me")
           : [];
       if (!tracks.length) throw bad("send a transcript, a file, or them (+ me) files");
-      call = createCall(fields, key, files.file ? "mixed" : "tracks", source);
+      const made = newCall(files.file ? "mixed" : "tracks");
+      if (made instanceof Response) return made;
+      call = made;
       for (const [track, f] of tracks) {
         const type = f.type || "application/octet-stream";
         const storageKey = `calls/${call.id}/${track}.${EXT[type] ?? (f.name.split(".").pop() || "bin")}`;

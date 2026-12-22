@@ -370,9 +370,14 @@ async function callPage(id) {
       a.play();
     }, { once: false });
   }
-  // With one track per named speaker, play that person's track, which starts at its offset into the call.
+  // With one track per named speaker, play that person's track, which starts at its offset into the call. A person
+  // recorded in several files has several tracks: take the last one that started at or before the line.
+  const trackFor = (t, speaker) => {
+    const mine = c.media.filter((x) => x.complete && x.speaker === speaker).sort((a, b) => a.offset_s - b.offset_s);
+    return mine.filter((x) => x.offset_s <= Number(t)).pop() || mine[0];
+  };
   const seek = async (t, speaker) => {
-    const m = c.input === "speakers" && c.media.find((x) => x.complete && x.speaker === speaker);
+    const m = c.input === "speakers" && trackFor(t, speaker);
     const a = (m && players.find((p) => p.dataset.track === m.track)) || players.find((p) => p.dataset.track !== "me") || players[0];
     if (!a) return;
     if (!a.src) { const res = await api(`/calls/${id}/media/${a.dataset.track}`, { raw: true }); a.src = URL.createObjectURL(await res.blob()); }
