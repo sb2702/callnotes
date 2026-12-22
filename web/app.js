@@ -11,7 +11,7 @@ const md = (s) => marked.parse(String(s ?? "").replace(/&/g, "&amp;").replace(/<
 const day = (iso) => String(iso ?? "").slice(0, 10);
 const mmss = (s) => (s == null || s < 0 ? "" : `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`);
 const badge = (v, label) => (v ? `<span class="badge ${esc(v)}">${esc(label ?? v.replace(/_/g, " "))}</span>` : "");
-const who = (c) => [c.interviewee, c.company].filter(Boolean).join(", ") || "Unknown";
+const who = (c) => [c.interviewee, c.company].filter(Boolean).join(", ") || (c.input === "speakers" && c.title) || "Unknown";
 const isAdmin = () => me?.scope === "admin";
 const canEdit = (c) => me && (me.scope === "admin" || me.scope === "integration" || c.created_by_key === me.id);
 
@@ -330,7 +330,7 @@ async function callPage(id) {
             ${md(s.summary_markdown)}
             ${list("Pains", s.pains)}${list("Workarounds", s.workarounds)}${list("Requests", s.requests)}
             ${s.willingness_to_pay ? `<h4>Willingness to pay</h4><p>${esc(s.willingness_to_pay)}</p>` : ""}
-            ${s.quotes?.length ? `<h4>Quotes</h4>${s.quotes.map((q) => `<div class="quote">“${esc(q.text)}” <span class="muted small">${esc(q.speaker)}${q.at_seconds >= 0 ? ` · <a href="#" data-seek="${q.at_seconds}">${mmss(q.at_seconds)}</a>` : ""}</span></div>`).join("")}` : ""}
+            ${s.quotes?.length ? `<h4>Quotes</h4>${s.quotes.map((q) => `<div class="quote">“${esc(q.text)}” <span class="muted small">${esc(q.speaker)}${q.at_seconds >= 0 ? ` · <a href="#" data-seek="${q.at_seconds}" data-speaker="${esc(q.speaker)}">${mmss(q.at_seconds)}</a>` : ""}</span></div>`).join("")}` : ""}
             ${list("Follow-ups", s.follow_ups)}
             <footer class="small muted">Summary v${c.summary.version} · ${esc(c.summary.model)} · ${esc(day(c.summary.created_at))}</footer>
           </article>` : `<article><p class="muted">No summary yet (${esc(c.status)}).</p></article>`}
@@ -345,10 +345,10 @@ async function callPage(id) {
           <p class="small muted" id="msg"></p>
         </article>
         ${c.media.filter((m) => m.complete).length ? `<article><header>Audio</header>${c.media.filter((m) => m.complete).map((m) => `
-          <label class="small">${m.track === "them" ? "Their side" : m.track === "me" ? "Our side" : "Recording"}</label>
+          <label class="small">${m.speaker ? esc(m.speaker) : m.track === "them" ? "Their side" : m.track === "me" ? "Our side" : "Recording"}</label>
           <audio controls preload="none" data-track="${esc(m.track)}" style="width:100%"></audio>`).join("")}</article>` : ""}
         <article><header class="row spread"><span>Transcript</span><input id="tf" type="search" placeholder="Filter" style="max-width:12rem;margin:0"></header>
-          <div class="transcript" id="tr">${tr.segments.map((g) => `<p data-start="${g.start ?? ""}"><span class="t">${mmss(g.start)}</span><span class="s">${esc(g.speaker || "?")}</span>${esc(g.text)}</p>`).join("") || '<span class="muted">No transcript.</span>'}</div></article>
+          <div class="transcript" id="tr">${tr.segments.map((g) => `<p data-start="${g.start ?? ""}" data-speaker="${esc(g.speaker)}"><span class="t">${mmss(g.start)}</span><span class="s">${esc(g.speaker || "?")}</span>${esc(g.text)}</p>`).join("") || '<span class="muted">No transcript.</span>'}</div></article>
         <article><header>Notes</header>
           ${(c.call_notes || []).map((n) => `<p class="small"><strong>${esc(n.author)}</strong> <span class="muted">${esc(day(n.created_at))}</span><br>${esc(n.text)}</p>`).join("") || '<p class="small muted">No notes.</p>'}
           ${c.notes ? `<p class="small"><strong>Recorder's note</strong><br>${esc(c.notes)}</p>` : ""}
@@ -367,14 +367,16 @@ async function callPage(id) {
       a.play();
     }, { once: false });
   }
-  const seek = async (t) => {
-    const a = players.find((p) => p.dataset.track !== "me") || players[0];
+  // With one track per named speaker, play that person's track, which starts at its offset into the call.
+  const seek = async (t, speaker) => {
+    const m = c.input === "speakers" && c.media.find((x) => x.complete && x.speaker === speaker);
+    const a = (m && players.find((p) => p.dataset.track === m.track)) || players.find((p) => p.dataset.track !== "me") || players[0];
     if (!a) return;
     if (!a.src) { const res = await api(`/calls/${id}/media/${a.dataset.track}`, { raw: true }); a.src = URL.createObjectURL(await res.blob()); }
-    a.currentTime = Number(t); a.play();
+    a.currentTime = Math.max(0, Number(t) - (m ? m.offset_s : 0)); a.play();
   };
-  $main.querySelectorAll("[data-seek]").forEach((el) => (el.onclick = (e) => { e.preventDefault(); seek(el.dataset.seek); }));
-  $main.querySelectorAll("#tr p[data-start]").forEach((el) => (el.onclick = () => el.dataset.start !== "" && seek(el.dataset.start)));
+  $main.querySelectorAll("[data-seek]").forEach((el) => (el.onclick = (e) => { e.preventDefault(); seek(el.dataset.seek, el.dataset.speaker); }));
+  $main.querySelectorAll("#tr p[data-start]").forEach((el) => (el.onclick = () => el.dataset.start !== "" && seek(el.dataset.start, el.dataset.speaker)));
   document.getElementById("tf").oninput = (e) => {
     const q = e.target.value.toLowerCase();
     $main.querySelectorAll("#tr p").forEach((p) => (p.hidden = q && !p.textContent.toLowerCase().includes(q)));

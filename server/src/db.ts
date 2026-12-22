@@ -51,6 +51,8 @@ CREATE TABLE IF NOT EXISTS media (
   content_type TEXT NOT NULL DEFAULT '',
   bytes INTEGER NOT NULL DEFAULT 0,
   complete INTEGER NOT NULL DEFAULT 0,
+  speaker TEXT NOT NULL DEFAULT '',
+  offset_s REAL NOT NULL DEFAULT 0,
   PRIMARY KEY (call_id, track)
 );
 CREATE TABLE IF NOT EXISTS media_chunks (
@@ -162,11 +164,26 @@ CREATE TABLE IF NOT EXISTS oauth_tokens (
 CREATE INDEX IF NOT EXISTS oauth_tokens_grant ON oauth_tokens(grant_id);
 `;
 
+// Columns added after the first release: [table, column, definition]. CREATE TABLE above already has them, so these
+// only run on databases created before; ADD COLUMN keeps existing rows (with the default).
+const ADDED_COLUMNS: [string, string, string][] = [
+  ["media", "speaker", "TEXT NOT NULL DEFAULT ''"], // the person on a per-speaker track (input "speakers")
+  ["media", "offset_s", "REAL NOT NULL DEFAULT 0"], // when that track starts, in seconds from the start of the call
+];
+
+function addMissingColumns(db: Database) {
+  for (const [table, column, def] of ADDED_COLUMNS) {
+    const cols = db.query<{ name: string }, []>(`PRAGMA table_info(${table})`).all();
+    if (!cols.some((c) => c.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${def}`);
+  }
+}
+
 export function openDb(path = config.dbPath): Database {
   if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
   const db = new Database(path, { create: true, strict: true });
   db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;");
   db.exec(SCHEMA);
+  addMissingColumns(db);
   return db;
 }
 

@@ -25,7 +25,8 @@ not a platform.
   optional success test (e.g. "continue if ≥4 of 10 teams fit"), status `active | closed`.
 - **Call**: belongs to a campaign (or untagged, with a suggested campaign). Date, interviewee name/company, source
   (`extension | upload | transcript`), notes, status `uploading → transcribing → summarizing → done | failed`.
-- **Media**: the audio for a call: two tracks (`them`, `me`) or one mixed file. Stored in the bucket.
+- **Media**: the audio for a call: two tracks (`them`, `me`), one mixed file, or one track per named speaker (`s01`, …,
+  each with the person's name and start offset). Stored in the bucket.
 - **Transcript**: timestamped segments with a speaker (`me`, `them`, or `speaker 1…n` for mixed audio, with the
   user's speaker editable).
 - **Summary**: markdown plus structured fields: pains, current workarounds, quotes (with timestamps), requests,

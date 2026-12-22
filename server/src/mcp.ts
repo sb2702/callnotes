@@ -111,7 +111,7 @@ const list = (title: string, items: string[]) => (items.length ? `**${title}**\n
 const date = (iso: string) => iso.slice(0, 10);
 
 function callHeader(c: Record<string, any>): string {
-  const who = [c.interviewee, c.company].filter(Boolean).join(", ") || "(unknown interviewee)";
+  const who = [c.interviewee, c.company].filter(Boolean).join(", ") || (c.input === "speakers" ? c.title || "(meeting)" : "(unknown interviewee)");
   const campaign = c.campaign ? `${c.campaign.project_name} / ${c.campaign.name}` : c.campaign_id ?? "no campaign";
   const suggested = !c.campaign_id && c.suggested_campaign_id ? ` (suggested: ${c.suggested_campaign_id})` : "";
   const dur = c.duration_s ? ` · ${Math.round(c.duration_s / 60)} min` : "";
@@ -242,7 +242,9 @@ export function makeMcp(api: Api) {
           ? `Speakers: "me" = interviewer (${c.interviewer || "our side"}), "them" = interviewee.`
           : c.input === "mixed"
             ? `Speakers are numbered by speech recognition${c.user_speaker ? `; ${c.user_speaker} = interviewer (${c.interviewer || "our side"})` : ""}.`
-            : "Imported as text.";
+            : c.input === "speakers"
+              ? `Speakers are named participants, each recorded separately (one voice per name)${c.user_speaker ? `; ${c.user_speaker} = our side` : ""}: ${c.media.map((m: { speaker: string }) => m.speaker).join(", ")}.`
+              : "Imported as text.";
       return `${callHeader(c)}\n${speakers}\n\n${text || (a.query ? "No matches." : "No transcript yet.")}`;
     },
 
