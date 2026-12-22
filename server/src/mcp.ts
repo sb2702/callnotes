@@ -35,7 +35,7 @@ const TOOLS = [
   },
   {
     name: "call_summary",
-    description: "One call's details and full summary (pains, workarounds, requests, quotes, willingness to pay, follow-ups, verdict), plus notes.",
+    description: "One call's details and full summary (pains, workarounds, requests, quotes, willingness to pay, follow-ups, verdict), plus notes and any external recordings (screen share, camera) with their offsets.",
     inputSchema: { type: "object", properties: { call_id: str("The call id.") }, required: ["call_id"] },
   },
   {
@@ -135,6 +135,19 @@ function summaryText(s: Summary, brief = false): string {
     .join("\n\n");
 }
 
+/** Seconds as m:ss, keeping the sign: an external file may start before the call. */
+const fmtOffset = (s: number) => (s < 0 ? `-${fmtTime(-s)}` : fmtTime(s));
+
+function externalText(c: Record<string, any>): string {
+  const files: any[] = c.external_media ?? [];
+  if (!files.length) return "";
+  const start = c.started_at ? `the call's start (${c.started_at})` : "the call's start";
+  const lines = files.map(
+    (m) => `- ${m.kind}${m.speaker ? ` · ${m.speaker}` : ""} · offset ${fmtOffset(m.offset_s)}${m.duration_s != null ? ` · ${fmtTime(m.duration_s)} long` : ""} · ${m.uri}`,
+  );
+  return `**External files** (offsets from ${start}, like transcript times; position in a file = transcript time − its offset)\n${lines.join("\n")}`;
+}
+
 // ---------- server ----------
 
 class ToolError extends Error {}
@@ -205,6 +218,8 @@ export function makeMcp(api: Api) {
       parts.push(c.summary ? summaryText(c.summary.data) : `No summary yet (status ${c.status}).`);
       if (c.notes) parts.push(`**Interviewer's notes:** ${c.notes}`);
       for (const n of c.call_notes ?? []) parts.push(`- Note (${n.author}, ${date(n.created_at)}): ${n.text}`);
+      const ext = externalText(c);
+      if (ext) parts.push(ext);
       return parts.join("\n\n");
     },
 
