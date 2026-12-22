@@ -40,6 +40,60 @@ const ADMIN: Scope[] = ["admin"];
 
 const TRACKS = { tracks: ["them", "me"], mixed: ["mixed"] } as const;
 
+// Input "speakers": one audio file per named person (e.g. a meeting app that records each participant separately).
+// Only through /calls/import. Tracks are stored as s01, s02, … with the person's name and start offset beside them.
+const MAX_SPEAKER_TRACKS = 50;
+const MAX_SPEAKER_NAME = 100;
+
+interface SpeakerTrack {
+  track: string;
+  file: File;
+  name: string;
+  offset: number;
+}
+
+/**
+ * Validates the `speakers` field of an import: a JSON array of {file, name, offset?}, where `file` is the name of a
+ * multipart file part. Every file part must be listed once.
+ */
+export function parseSpeakers(spec: unknown, files: Record<string, File>, repeated: Set<string>): SpeakerTrack[] {
+  let list: unknown = spec;
+  if (typeof spec === "string") {
+    try {
+      list = JSON.parse(spec);
+    } catch {
+      throw bad("speakers must be a JSON array of {file, name, offset}");
+    }
+  }
+  if (!Array.isArray(list)) throw bad("speakers must be a JSON array of {file, name, offset}");
+  if (list.length === 0) throw bad("speakers needs at least one track");
+  if (list.length > MAX_SPEAKER_TRACKS) throw bad(`speakers allows at most ${MAX_SPEAKER_TRACKS} tracks`);
+  const names = new Set<string>();
+  const used = new Set<string>();
+  const out = list.map((e, i): SpeakerTrack => {
+    const where = `speakers[${i}]`;
+    if (!e || typeof e !== "object" || Array.isArray(e)) throw bad(`${where} must be an object {file, name, offset}`);
+    const { file: part, name: rawName, offset: rawOffset } = e as Record<string, unknown>;
+    if (typeof part !== "string" || !part) throw bad(`${where}.file must name a file part`);
+    const file = files[part];
+    if (!file) throw bad(`${where}.file: no file part named "${part}"`);
+    if (repeated.has(part)) throw bad(`file part "${part}" is sent more than once`);
+    if (used.has(part)) throw bad(`${where}.file: file part "${part}" is already used by another speaker`);
+    used.add(part);
+    if (typeof rawName !== "string" || !rawName.trim()) throw bad(`${where}.name is required`);
+    const name = rawName.trim();
+    if (name.length > MAX_SPEAKER_NAME) throw bad(`${where}.name is over ${MAX_SPEAKER_NAME} characters`);
+    if (names.has(name.toLowerCase())) throw bad(`speaker names must be unique: "${name}" appears twice`);
+    names.add(name.toLowerCase());
+    const offset = rawOffset === undefined || rawOffset === null ? 0 : rawOffset;
+    if (typeof offset !== "number" || !Number.isFinite(offset) || offset < 0) throw bad(`${where}.offset must be a number of seconds, 0 or more`);
+    return { track: `s${String(i + 1).padStart(2, "0")}`, file, name, offset };
+  });
+  const extra = Object.keys(files).filter((k) => !used.has(k));
+  if (extra.length) throw bad(`file parts not listed in speakers: ${extra.join(", ")}`);
+  return out;
+}
+
 const EXT: Record<string, string> = {
   "audio/webm": "webm",
   "video/webm": "webm",
@@ -271,7 +325,7 @@ export function makeApp(ctx: Ctx) {
   route("GET", "/calls/:id", ALL, (_r, p, key) => {
     const call = callFor(p.id, key);
     const media = db
-      .query("SELECT track, content_type, bytes, complete FROM media WHERE call_id = ? ORDER BY track")
+      .query("SELECT track, content_type, bytes, complete, speaker, offset_s FROM media WHERE call_id = ? ORDER BY track")
       .all(call.id);
     const callNotes = db.query("SELECT id, text, author, created_at FROM call_notes WHERE call_id = ? ORDER BY id").all(call.id);
     const campaign = call.campaign_id
@@ -296,7 +350,7 @@ export function makeApp(ctx: Ctx) {
         resummarize = true;
       }
     }
-    if (b.user_speaker !== undefined && call.input === "mixed") resummarize = true;
+    if (b.user_speaker !== undefined && (call.input === "mixed" || call.input === "speakers")) resummarize = true;
     // A new campaign means new research goals: summarize again once a transcript exists.
     if (resummarize && ["done", "failed"].includes(call.status) && getSegments(db, call.id).length) {
       db.query("UPDATE calls SET status = 'summarizing', error = '' WHERE id = ?").run(call.id);
@@ -409,24 +463,44 @@ export function makeApp(ctx: Ctx) {
     return json(getCall(db, call.id));
   });
 
-  // One-request import for backfills: multipart (file | them + me | transcript) or JSON (transcript).
+  // One-request import: multipart (file | them + me | speakers | transcript) or JSON (transcript).
   route("POST", "/calls/import", ALL, async (req, _p, key) => {
     const ct = req.headers.get("content-type") ?? "";
     let fields: Record<string, unknown> = {};
     const files: Record<string, File> = {};
+    const repeated = new Set<string>();
     if (ct.startsWith("multipart/form-data")) {
       const form = await req.formData();
       for (const [k, v] of form.entries()) {
         if (typeof v === "string") fields[k] = v;
-        else files[k] = v as File;
+        else {
+          if (files[k]) repeated.add(k);
+          files[k] = v as File;
+        }
       }
     } else {
       fields = await body(req);
     }
-    if (typeof fields.transcript !== "string" && files.transcript) fields.transcript = await files.transcript.text();
     const source = strField(fields.source, "source") || "import";
 
     let call: CallRow;
+    if (fields.speakers !== undefined) {
+      if (fields.transcript !== undefined) throw bad("send speakers or a transcript, not both");
+      const tracks = parseSpeakers(fields.speakers, files, repeated);
+      call = createCall(fields, key, "speakers", source);
+      for (const t of tracks) {
+        const type = t.file.type || "application/octet-stream";
+        const storageKey = `calls/${call.id}/${t.track}.${EXT[type] ?? (t.file.name.split(".").pop() || "bin")}`;
+        await storage.put(storageKey, t.file, type);
+        db.query(
+          "INSERT INTO media (call_id, track, storage_key, content_type, bytes, complete, speaker, offset_s) VALUES (?, ?, ?, ?, ?, 1, ?, ?)",
+        ).run(call.id, t.track, storageKey, type, t.file.size, t.name, t.offset);
+      }
+      db.query("UPDATE calls SET status = 'transcribing' WHERE id = ?").run(call.id);
+      enqueue(db, call.id, "transcribe");
+      return json(getCall(db, call.id), 201);
+    }
+    if (typeof fields.transcript !== "string" && files.transcript) fields.transcript = await files.transcript.text();
     if (typeof fields.transcript === "string" && fields.transcript.trim()) {
       const segments = parseTranscript(fields.transcript);
       call = createCall(fields, key, "transcript", source);

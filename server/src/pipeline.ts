@@ -23,7 +23,7 @@ export interface CallRow {
   interviewer: string;
   occurred_at: string;
   source: string;
-  input: "tracks" | "mixed" | "transcript";
+  input: "tracks" | "mixed" | "speakers" | "transcript";
   notes: string;
   status: string;
   error: string;
@@ -164,6 +164,8 @@ interface MediaRow {
   track: string;
   storage_key: string;
   content_type: string;
+  speaker: string;
+  offset_s: number;
 }
 
 export async function transcribeCall(ctx: Ctx, callId: string) {
@@ -178,7 +180,7 @@ export async function transcribeCall(ctx: Ctx, callId: string) {
   setStatus(db, callId, "transcribing");
   const media = db
     .query<MediaRow, [string]>(
-      "SELECT track, storage_key, content_type FROM media WHERE call_id = ? AND complete = 1 ORDER BY track",
+      "SELECT track, storage_key, content_type, speaker, offset_s FROM media WHERE call_id = ? AND complete = 1 ORDER BY track",
     )
     .all(callId);
   if (media.length === 0) throw new Error("no complete media");
@@ -187,11 +189,15 @@ export async function transcribeCall(ctx: Ctx, callId: string) {
   let language = "";
   for (const m of media) {
     const audio = await storage.get(m.storage_key);
-    // The "them" track can hold several people, so it's diarized; "me" is one person.
-    const diarize = m.track !== "me";
+    // The "them" track can hold several people, so it's diarized; "me" and each named speaker track are one person.
+    const diarize = m.track !== "me" && call.input !== "speakers";
     const r = await transcriber.transcribe(audio, m.content_type, { diarize });
     language ||= r.language;
-    if (m.track === "mixed") {
+    if (call.input === "speakers") {
+      // A participant who never spoke gives no segments; that's normal, so the track is just skipped.
+      const shift = (t: number | null) => (t == null ? null : t + m.offset_s);
+      for (const s of r.segments) segments.push({ ...s, start: shift(s.start), end: shift(s.end), speaker: m.speaker });
+    } else if (m.track === "mixed") {
       segments.push(...r.segments);
     } else {
       const speakers = new Set(r.segments.map((s) => s.speaker));
@@ -201,7 +207,13 @@ export async function transcribeCall(ctx: Ctx, callId: string) {
       }
     }
   }
-  if (segments.length === 0) throw new PermanentError("transcription found no speech (is the recording silent?)");
+  if (segments.length === 0) {
+    throw new PermanentError(
+      call.input === "speakers" && media.length > 1
+        ? "transcription found no speech in any track (are the recordings silent?)"
+        : "transcription found no speech (is the recording silent?)",
+    );
+  }
   segments.sort((a, b) => (a.start ?? 0) - (b.start ?? 0));
   saveSegments(db, callId, segments);
   const duration = segments.reduce((mx, s) => Math.max(mx, s.end ?? 0), 0) || null;
@@ -248,6 +260,21 @@ They read your summaries instead of re-listening, and use them later to decide w
 - Judge the call against the campaign's research goals and success test, and say what the call did not answer.
 - Transcripts come from speech recognition and can mishear names and technical terms; correct obvious errors silently.
 Write the summary in English.`;
+
+const speakerTracks = (db: Database, callId: string) =>
+  db
+    .query<{ speaker: string; offset_s: number }, [string]>("SELECT speaker, offset_s FROM media WHERE call_id = ? ORDER BY track")
+    .all(callId);
+
+/** For a "speakers" call: our side's name, if user_speaker or the interviewer names one of the tracks (else ""). */
+function ourSpeaker(call: CallRow, tracks: { speaker: string }[]): string {
+  for (const want of [call.user_speaker, call.interviewer]) {
+    const w = want.trim().toLowerCase();
+    const hit = w && tracks.find((t) => t.speaker.toLowerCase() === w);
+    if (hit) return hit.speaker;
+  }
+  return "";
+}
 
 export function buildPrompt(db: Database, call: CallRow, segments: Segment[]): string {
   const parts: string[] = [];
@@ -299,6 +326,14 @@ export function buildPrompt(db: Database, call: CallRow, segments: Segment[]): s
     speakers = call.user_speaker
       ? `Speakers are numbered by the transcription. Speaker ${call.user_speaker} is the interviewer (our side). Put "${call.user_speaker}" in user_speaker.`
       : `Speakers are numbered by the transcription. Work out which number is the interviewer (our side${call.interviewer ? `: ${call.interviewer}` : ""}) and put it in user_speaker.`;
+  } else if (call.input === "speakers") {
+    const tracks = speakerTracks(db, call.id);
+    const ours = ourSpeaker(call, tracks);
+    const who = tracks.map((t) => `- ${t.speaker}${t.offset_s > 0 ? ` (joined at ${fmtTime(t.offset_s)})` : ""}`).join("\n");
+    speakers =
+      `Each speaker label is a named participant, recorded on their own microphone: one voice per name, so attribution is exact. ` +
+      `A participant with no lines didn't speak. This may be an internal team meeting rather than an interview: don't assume there is an interviewee; leave the interviewee fields empty if nobody is one.\n\nParticipants:\n${who}\n\n` +
+      (ours ? `${ours} is our side. Put "${ours}" in user_speaker.` : "Leave user_speaker empty.");
   } else {
     speakers = "The transcript was imported as text; speaker names, if any, are as written. Leave user_speaker empty.";
   }
@@ -342,6 +377,14 @@ export async function summarizeCall(ctx: Ctx, callId: string) {
     if (call.input === "mixed" && !call.user_speaker && summary.user_speaker) {
       sets.push("user_speaker = ?");
       vals.push(summary.user_speaker);
+    }
+    // Named tracks: our side is known from the interviewer field, so it's set here rather than guessed by the model.
+    if (call.input === "speakers") {
+      const ours = ourSpeaker(call, speakerTracks(db, callId));
+      if (ours !== call.user_speaker) {
+        sets.push("user_speaker = ?");
+        vals.push(ours);
+      }
     }
     if (sets.length) db.query(`UPDATE calls SET ${sets.join(", ")} WHERE id = ?`).run(...vals, callId);
   })();
