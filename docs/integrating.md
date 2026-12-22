@@ -18,7 +18,7 @@ Every request: `Authorization: Bearer <key>`. Errors are `{"error": "..."}` with
 | Edit goals | `PATCH /campaigns/:id {goals, success_test, template, status}`; `PATCH /projects/:id {context}` |
 | New campaign | `POST /projects {name, context}`, `POST /campaigns {project_id, name, goals, success_test}` |
 | Calls in a campaign | `GET /calls?campaign=<id>`: newest first, each with `one_line`, `verdict`, `status`, `interviewee`, `company`, `occurred_at` |
-| One call | `GET /calls/:id`: metadata, `campaign`, `media`, `call_notes`, and `summary.data` (fields below) |
+| One call | `GET /calls/:id`: metadata (incl. `started_at`), `campaign`, `media`, `external_media`, `call_notes`, and `summary.data` (fields below) |
 | Transcript | `GET /calls/:id/transcript` (`segments: [{start, end, speaker, text}]`), `?q=` for matches only, `?format=text` |
 | Audio | `GET /calls/:id/media/them` / `me` / `mixed`, or `s01`, `s02`, … for per-speaker calls (each `media` entry has `track`, `speaker`, `offset_s`); stream it through your server |
 | Search | `GET /search?q=&campaign=` → calls with highlighted snippets (`«match»`) |
@@ -63,10 +63,34 @@ form.append("speakers", JSON.stringify(speakers));
 await fetch(`${CALLNOTES_URL}/calls/import`, { method: "POST", headers: { Authorization: `Bearer ${key}` }, body: form });
 ```
 
+**Video and the meeting's event log** (files that stay in your own bucket): add `started_at` (the exact instant the
+meeting started, ISO 8601 with milliseconds and a timezone) and an `external_media` JSON list. Transcript times,
+speaker offsets and every file's `offset_s` are all seconds from `started_at`, so the point in a file that matches a
+transcript line is `line start − offset_s`. Each entry: `kind` (`camera` | `screen` | `composite` | `audio` |
+`timeline` | `other`), `uri` (`s3://…` or `https://…`), `offset_s` (may be negative), and optional `speaker` (matching
+a speaker name), `content_type`, `duration_s`, `started_at`, `bytes`, `meta` (JSON object, ≤ 4 KB); up to 200 per call.
+callnotes stores only these rows and never touches the objects, even when the call is deleted. A `timeline` part
+(NDJSON, ≤ 5 MB) is the exception: callnotes stores it, lists it as kind `timeline` with a `uri` of
+`GET /calls/:id/timeline`, and deletes it with the call. Files that finish later: `POST /calls/:id/external-media`
+with one object or a list; remove one with `DELETE /calls/:id/external-media/:mid`. Bad input is a 400 naming the field.
+
+```sh
+curl -X POST https://callnotes.example.com/calls/import -H "Authorization: Bearer $KEY" \
+  -F campaign_id=cmp_... -F title="Weekly sync" --form-string started_at=2026-12-22T15:00:03.250Z \
+  -F a=@alice.webm -F b=@bob.webm -F timeline=@timeline.ndjson \
+  --form-string 'speakers=[{"file":"a","name":"Alice"},{"file":"b","name":"Bob","offset":42.5}]' \
+  --form-string 'external_media=[{"kind":"screen","speaker":"Alice","uri":"s3://meet-recordings/r1/alice-screen.webm","content_type":"video/webm","offset_s":56.75,"duration_s":600}]'
+
+# later, when Bob's camera file is ready
+curl -X POST https://callnotes.example.com/calls/call_.../external-media -H "Authorization: Bearer $KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"kind":"camera","speaker":"Bob","uri":"s3://meet-recordings/r1/bob-camera.webm","offset_s":42.5,"duration_s":1800}'
+```
+
 ## Staying up to date
 Set `WEBHOOK_URL` on the callnotes server to get `POST {"event": "call.done" | "call.failed", "call_id": "..."}` when a
 call finishes; or poll `GET /calls?since=<date>`.
 
 ## Agents
 Your app's agents can use the MCP endpoint (`/mcp`, same keys) instead of the REST API: `campaigns`, `calls`,
-`call_summary`, `campaign_summaries`, `transcript`, `search`, `add_note`.
+`call_summary` (includes external files with kind, speaker, offset, duration and uri), `campaign_summaries`, `transcript`, `search`, `add_note`.

@@ -347,6 +347,9 @@ async function callPage(id) {
         ${c.media.filter((m) => m.complete).length ? `<article><header>Audio</header>${c.media.filter((m) => m.complete).map((m) => `
           <label class="small">${m.speaker ? esc(m.speaker) : m.track === "them" ? "Their side" : m.track === "me" ? "Our side" : "Recording"}</label>
           <audio controls preload="none" data-track="${esc(m.track)}" style="width:100%"></audio>`).join("")}</article>` : ""}
+        ${c.external_media?.length ? `<article><header>External files</header>${c.external_media.map((m) => `
+          <p class="small"><strong>${esc(m.kind)}</strong>${m.speaker ? ` · ${esc(m.speaker)}` : ""} · at ${m.offset_s < 0 ? "-" + mmss(-m.offset_s) : mmss(m.offset_s)}${m.duration_s != null ? ` · ${mmss(m.duration_s)} long` : ""}</p>`).join("")}
+          <p class="small muted">Offsets are from the start of the call, like transcript times.</p></article>` : ""}
         <article><header class="row spread"><span>Transcript</span><input id="tf" type="search" placeholder="Filter" style="max-width:12rem;margin:0"></header>
           <div class="transcript" id="tr">${tr.segments.map((g) => `<p data-start="${g.start ?? ""}" data-speaker="${esc(g.speaker)}"><span class="t">${mmss(g.start)}</span><span class="s">${esc(g.speaker || "?")}</span>${esc(g.text)}</p>`).join("") || '<span class="muted">No transcript.</span>'}</div></article>
         <article><header>Notes</header>

@@ -39,6 +39,7 @@ CREATE TABLE IF NOT EXISTS calls (
   user_speaker TEXT NOT NULL DEFAULT '',
   language TEXT NOT NULL DEFAULT '',
   duration_s REAL,
+  started_at TEXT,
   created_by_key TEXT NOT NULL,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
@@ -55,6 +56,26 @@ CREATE TABLE IF NOT EXISTS media (
   offset_s REAL NOT NULL DEFAULT 0,
   PRIMARY KEY (call_id, track)
 );
+-- Files that belong to a call but live elsewhere (camera, screen share, composite recordings in a meeting app's own
+-- bucket): only their location and enough timing to line them up with the transcript. callnotes never reads, copies
+-- or deletes the objects a uri points to. The one exception is a meeting's event log sent with an import: that is
+-- stored by callnotes (storage_key set) and deleted with the call.
+CREATE TABLE IF NOT EXISTS external_media (
+  id TEXT PRIMARY KEY,
+  call_id TEXT NOT NULL REFERENCES calls(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,
+  speaker TEXT NOT NULL DEFAULT '',
+  uri TEXT NOT NULL,
+  content_type TEXT NOT NULL DEFAULT '',
+  offset_s REAL NOT NULL,
+  duration_s REAL,
+  started_at TEXT,
+  bytes INTEGER,
+  meta TEXT,
+  storage_key TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS external_media_call ON external_media(call_id, offset_s);
 CREATE TABLE IF NOT EXISTS media_chunks (
   call_id TEXT NOT NULL REFERENCES calls(id) ON DELETE CASCADE,
   track TEXT NOT NULL,
@@ -169,6 +190,7 @@ CREATE INDEX IF NOT EXISTS oauth_tokens_grant ON oauth_tokens(grant_id);
 const ADDED_COLUMNS: [string, string, string][] = [
   ["media", "speaker", "TEXT NOT NULL DEFAULT ''"], // the person on a per-speaker track (input "speakers")
   ["media", "offset_s", "REAL NOT NULL DEFAULT 0"], // when that track starts, in seconds from the start of the call
+  ["calls", "started_at", "TEXT"], // the exact instant the call started (ISO 8601): time 0 of the transcript
 ];
 
 function addMissingColumns(db: Database) {

@@ -30,6 +30,7 @@ export interface CallRow {
   user_speaker: string;
   language: string;
   duration_s: number | null;
+  started_at: string | null;
   created_by_key: string;
   created_at: string;
   updated_at: string;

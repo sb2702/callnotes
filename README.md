@@ -15,7 +15,7 @@ over a REST API and MCP.
 - **Dashboard** at `/app`: campaigns and goals, calls with summary, transcript search and audio, team.
 - **Chrome extension.** Records the call tab and your mic as two tracks (so speakers are known without diarization) and
   uploads while you talk; survives network drops and crashes.
-- **Agents.** MCP tools: `campaigns`, `calls`, `call_summary`, `campaign_summaries` (for synthesis across a campaign),
+- **Agents.** MCP tools: `campaigns`, `calls`, `call_summary` (also lists a call's external recordings and offsets), `campaign_summaries` (for synthesis across a campaign),
   `transcript` (search within a call), `search`, `add_note`.
 - **Small.** One Docker image (Bun + TypeScript + SQLite), Caddy for HTTPS, Litestream backing the database up to the
   same bucket as the audio. ElevenLabs or Deepgram for transcription, Claude for summaries.
@@ -33,9 +33,11 @@ reads everything, edits campaigns, changes only their own calls), `recorder` (up
 | `GET/POST /projects`, `GET/PATCH /projects/:id` | Project: `name`, `context` |
 | `GET/POST /campaigns`, `GET/PATCH /campaigns/:id` | Campaign: `project_id`, `name`, `goals`, `template`, `success_test`, `status` (`active`/`closed`) |
 | `GET /calls?campaign=&project=&status=&since=&untagged=true` | Calls with `one_line` and success-test `verdict` |
-| `POST /calls/import` | One request: multipart with `file` (one mixed recording), or `them` + `me`, or `speakers` (one file per named person, below), or `transcript` text (JSON also works). Fields: `campaign_id`, `title`, `interviewee`, `company`, `interviewer`, `occurred_at`, `notes`, `source` |
+| `POST /calls/import` | One request: multipart with `file` (one mixed recording), or `them` + `me`, or `speakers` (one file per named person, below), or `transcript` text (JSON also works). Fields: `campaign_id`, `title`, `interviewee`, `company`, `interviewer`, `occurred_at`, `started_at`, `notes`, `source`; optional `external_media` and `timeline` with any input (below) |
 | `POST /calls` → `PUT /calls/:id/media/:track/chunks/:n` → `POST /calls/:id/complete` | Chunked, resumable upload (the extension). `input`: `tracks` (`them`, `me`) or `mixed` |
-| `GET/PATCH/DELETE /calls/:id` | Changing `campaign_id` re-summarizes against the new campaign |
+| `GET/PATCH/DELETE /calls/:id` | Changing `campaign_id` re-summarizes against the new campaign. `GET` includes `external_media` |
+| `POST /calls/:id/external-media`, `DELETE /calls/:id/external-media/:mid` | Add external files (one object or a list) or remove one (below) |
+| `GET /calls/:id/timeline` | The meeting's event log stored with the import (NDJSON) |
 | `GET /calls/:id/transcript?q=&context=&from=&to=&format=text` | Whole transcript, or only the parts matching `q` |
 | `GET /calls/:id/summary` (`?all=true` for every version) | Structured summary |
 | `POST /calls/:id/notes`, `POST /calls/:id/rerun {"step": "transcribe"\|"summarize"}` | |
@@ -63,6 +65,35 @@ curl -X POST https://callnotes.example.com/calls/import -H "Authorization: Beare
   -F campaign_id=cmp_... -F title="Weekly sync" -F occurred_at=2026-12-22T15:00:00Z -F interviewer="Alice Smith" \
   -F a=@alice.ogg -F b=@bob.ogg -F c=@carol.ogg \
   --form-string 'speakers=[{"file":"a","name":"Alice Smith"},{"file":"b","name":"Bob","offset":42.5},{"file":"c","name":"Carol"}]'
+```
+
+### External media and the call's timeline
+A meeting app may keep video (camera, screen share, a composite) in its own bucket. callnotes doesn't copy it: it keeps
+a list of those files with enough timing to line them up with the transcript. **Every time in a call is seconds from
+`started_at`** (the exact instant the call started, ISO 8601 with a timezone, e.g. `2026-12-22T15:00:03.250Z`):
+transcript `start`/`end`, speaker `offset`s and external files' `offset_s`. So the frame of a screen share at the moment
+a line was said is at `line start − file offset_s` into that file. `occurred_at` stays the free-text date shown in
+lists (often date-only); it defaults to `started_at` when only that is sent. Set `started_at` on import or with
+`PATCH /calls/:id`.
+
+`external_media` (on import, multipart or JSON, with any input; or later with `POST /calls/:id/external-media`) is a
+JSON array of objects: `kind` (required; `camera`, `screen`, `composite`, `audio`, `timeline` or `other`), `uri`
+(required; `s3://bucket/key` or `https://`), `offset_s` (required; seconds from `started_at`, negative if the file
+began earlier), and optional `speaker` (the speaker track's name when the file is a person's), `content_type`,
+`duration_s`, `started_at` (the file's own start, ISO 8601), `bytes`, `meta` (a JSON object up to 4 KB). Up to 200
+per call. callnotes never reads or deletes the objects these point to; deleting a call drops only its rows.
+
+`timeline` (optional, import only): the meeting server's event log (`timeline.ndjson`: joins, leaves, screen share
+start/stop, active speaker), as a file part or text field, up to 5 MB. callnotes stores it next to the call's audio,
+lists it in `external_media` as kind `timeline` with `offset_s` 0 and a `uri` of `GET /calls/:id/timeline`, and deletes
+it with the call.
+
+```sh
+curl -X POST https://callnotes.example.com/calls/import -H "Authorization: Bearer $KEY" \
+  -F campaign_id=cmp_... -F title="Weekly sync" --form-string started_at=2026-12-22T15:00:03.250Z \
+  -F a=@alice.webm -F b=@bob.webm -F timeline=@timeline.ndjson \
+  --form-string 'speakers=[{"file":"a","name":"Alice"},{"file":"b","name":"Bob","offset":42.5}]' \
+  --form-string 'external_media=[{"kind":"screen","speaker":"Alice","uri":"s3://meet-recordings/r1/alice-screen.webm","content_type":"video/webm","offset_s":56.75,"duration_s":600},{"kind":"camera","speaker":"Bob","uri":"s3://meet-recordings/r1/bob-camera.webm","content_type":"video/webm","offset_s":42.5}]'
 ```
 
 The whole request must fit in `MAX_UPLOAD_MB` (default 512; the bundled Caddyfile allows 600 MB); the server holds it

@@ -27,6 +27,9 @@ not a platform.
   (`extension | upload | transcript`), notes, status `uploading → transcribing → summarizing → done | failed`.
 - **Media**: the audio for a call: two tracks (`them`, `me`), one mixed file, or one track per named speaker (`s01`, …,
   each with the person's name and start offset). Stored in the bucket.
+- **External media**: files of a call kept in another system's storage (camera, screen share, composite video): kind,
+  speaker, uri, offset from the call's `started_at`, duration. Rows only; callnotes never copies or deletes them. A
+  meeting's event log sent with the import is stored here and listed the same way.
 - **Transcript**: timestamped segments with a speaker (`me`, `them`, or `speaker 1…n` for mixed audio, with the
   user's speaker editable).
 - **Summary**: markdown plus structured fields: pains, current workarounds, quotes (with timestamps), requests,

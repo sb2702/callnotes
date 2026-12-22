@@ -94,6 +94,109 @@ export function parseSpeakers(spec: unknown, files: Record<string, File>, repeat
   return out;
 }
 
+// Time 0 of a call: transcript times, speaker track offsets and external file offsets are all seconds from this
+// instant. ISO 8601 with a time and a timezone, e.g. 2026-12-22T15:00:03.250Z or 2026-12-22T10:00:03.250-05:00.
+const ISO_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:?\d{2})$/;
+
+/** An optional exact instant: "" or null means none; anything else must be ISO 8601 with a time and timezone. */
+export function parseInstant(v: unknown, name: string): string | null {
+  if (v === undefined || v === null || v === "") return null;
+  if (typeof v !== "string" || !ISO_INSTANT.test(v.trim()) || Number.isNaN(Date.parse(v.trim())))
+    throw bad(`${name} must be an ISO 8601 time with a timezone, e.g. 2026-12-22T15:00:03.250Z`);
+  return v.trim();
+}
+
+// External media: files of a call that stay in another system's storage (see the external_media table in db.ts).
+export const EXTERNAL_KINDS = ["camera", "screen", "composite", "audio", "timeline", "other"]; // documented; others allowed
+const MAX_EXTERNAL_PER_CALL = 200;
+const MAX_EXTERNAL_META = 4096; // bytes of JSON
+const MAX_TIMELINE_BYTES = 5 * 1024 * 1024;
+const EXTERNAL_FIELDS = ["kind", "speaker", "uri", "content_type", "offset_s", "duration_s", "started_at", "bytes", "meta"];
+
+export interface ExternalMedia {
+  kind: string;
+  speaker: string;
+  uri: string;
+  content_type: string;
+  offset_s: number;
+  duration_s: number | null;
+  started_at: string | null;
+  bytes: number | null;
+  meta: string | null; // JSON
+}
+
+/**
+ * Validates a list of external files: a JSON array (or JSON text of one) of {kind, uri, offset_s, …}. With `single`,
+ * the list holds one object sent on its own, and messages name it `field` rather than `field[0]`.
+ */
+export function parseExternalMedia(spec: unknown, field = "external_media", single = false): ExternalMedia[] {
+  let list: unknown = spec;
+  if (typeof spec === "string") {
+    try {
+      list = JSON.parse(spec);
+    } catch {
+      throw bad(`${field} must be a JSON array of {kind, uri, offset_s, ...}`);
+    }
+  }
+  if (!Array.isArray(list)) throw bad(`${field} must be a JSON array of {kind, uri, offset_s, ...}`);
+  if (list.length > MAX_EXTERNAL_PER_CALL) throw bad(`${field} allows at most ${MAX_EXTERNAL_PER_CALL} files per call`);
+  return list.map((e, i): ExternalMedia => {
+    const where = single ? field : `${field}[${i}]`;
+    if (!e || typeof e !== "object" || Array.isArray(e)) throw bad(`${where} must be an object {kind, uri, offset_s, ...}`);
+    const o = e as Record<string, unknown>;
+    const unknown = Object.keys(o).filter((k) => !EXTERNAL_FIELDS.includes(k));
+    if (unknown.length) throw bad(`${where}: unknown field ${unknown.join(", ")} (allowed: ${EXTERNAL_FIELDS.join(", ")})`);
+    const text = (k: string, max: number, required = false) => {
+      const v = o[k];
+      if (v === undefined || v === null) {
+        if (required) throw bad(`${where}.${k} is required`);
+        return "";
+      }
+      if (typeof v !== "string") throw bad(`${where}.${k} must be a string`);
+      const t = v.trim();
+      if (required && !t) throw bad(`${where}.${k} is required`);
+      if (t.length > max) throw bad(`${where}.${k} is over ${max} characters`);
+      return t;
+    };
+    const num = (k: string, min: number | null) => {
+      const v = o[k];
+      if (v === undefined || v === null) return null;
+      if (typeof v !== "number" || !Number.isFinite(v) || (min !== null && v < min))
+        throw bad(`${where}.${k} must be a number${min === null ? "" : ` of ${min} or more`}`);
+      return v;
+    };
+    const kind = text("kind", 40, true);
+    const uri = text("uri", 2048, true);
+    let parsed: URL | null = null;
+    try {
+      parsed = new URL(uri);
+    } catch {}
+    if (!parsed || !["s3:", "https:"].includes(parsed.protocol) || !parsed.host)
+      throw bad(`${where}.uri must be an s3://bucket/key or https:// URL`);
+    if (o.offset_s === undefined || o.offset_s === null) throw bad(`${where}.offset_s is required (seconds from the start of the call; may be negative)`);
+    const offset = num("offset_s", null)!;
+    const bytes = num("bytes", 0);
+    if (bytes !== null && !Number.isInteger(bytes)) throw bad(`${where}.bytes must be a whole number`);
+    let meta: string | null = null;
+    if (o.meta !== undefined && o.meta !== null) {
+      if (typeof o.meta !== "object" || Array.isArray(o.meta)) throw bad(`${where}.meta must be a JSON object`);
+      meta = JSON.stringify(o.meta);
+      if (new TextEncoder().encode(meta).length > MAX_EXTERNAL_META) throw bad(`${where}.meta is over ${MAX_EXTERNAL_META} bytes`);
+    }
+    return {
+      kind,
+      speaker: text("speaker", MAX_SPEAKER_NAME),
+      uri,
+      content_type: text("content_type", 200),
+      offset_s: offset,
+      duration_s: num("duration_s", 0),
+      started_at: parseInstant(o.started_at, `${where}.started_at`),
+      bytes,
+      meta,
+    };
+  });
+}
+
 const EXT: Record<string, string> = {
   "audio/webm": "webm",
   "video/webm": "webm",
@@ -270,11 +373,12 @@ export function makeApp(ctx: Ctx) {
   function createCall(b: Record<string, unknown>, key: KeyRow, input: CallRow["input"], source: string): CallRow {
     const campaignId = strField(b.campaign_id, "campaign_id") || null;
     if (campaignId) requireCampaign(campaignId);
+    const startedAt = parseInstant(b.started_at, "started_at");
     const id = newId("call");
     const t = now();
     db.query(
-      `INSERT INTO calls (id, campaign_id, title, interviewee, company, interviewer, occurred_at, source, input, notes,
-        status, created_by_key, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO calls (id, campaign_id, title, interviewee, company, interviewer, occurred_at, started_at, source, input,
+        notes, status, created_by_key, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       id,
       campaignId,
@@ -282,7 +386,8 @@ export function makeApp(ctx: Ctx) {
       strField(b.interviewee, "interviewee"),
       strField(b.company, "company"),
       strField(b.interviewer, "interviewer") || key.name,
-      strField(b.occurred_at, "occurred_at") || t,
+      strField(b.occurred_at, "occurred_at") || startedAt || t,
+      startedAt,
       source,
       input,
       strField(b.notes, "notes"),
@@ -292,6 +397,45 @@ export function makeApp(ctx: Ctx) {
       t,
     );
     return getCall(db, id)!;
+  }
+
+  // ---------- external media ----------
+  type ExternalRow = Omit<ExternalMedia, "meta"> & { id: string; meta: string | null; created_at: string };
+  const externalMedia = (callId: string) =>
+    db
+      .query<ExternalRow, [string]>(
+        `SELECT id, kind, speaker, uri, content_type, offset_s, duration_s, started_at, bytes, meta, created_at
+         FROM external_media WHERE call_id = ? ORDER BY offset_s, created_at, id`,
+      )
+      .all(callId)
+      .map((r) => ({ ...r, meta: r.meta ? JSON.parse(r.meta) : null }));
+  const externalCount = (callId: string) =>
+    (db.query<{ n: number }, [string]>("SELECT COUNT(*) AS n FROM external_media WHERE call_id = ?").get(callId)?.n ?? 0);
+  const requireExternalRoom = (callId: string, adding: number) => {
+    if (externalCount(callId) + adding > MAX_EXTERNAL_PER_CALL) throw bad(`a call has at most ${MAX_EXTERNAL_PER_CALL} external files`);
+  };
+  function insertExternal(callId: string, items: ExternalMedia[], storageKey = "") {
+    const ins = db.query(
+      `INSERT INTO external_media (id, call_id, kind, speaker, uri, content_type, offset_s, duration_s, started_at, bytes,
+        meta, storage_key, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    const t = now();
+    db.transaction(() => {
+      for (const m of items) {
+        ins.run(newId("xm"), callId, m.kind, m.speaker, m.uri, m.content_type, m.offset_s, m.duration_s, m.started_at, m.bytes, m.meta, storageKey, t);
+      }
+    })();
+  }
+  // A meeting's event log (joins, leaves, screen share start/stop, active speaker) sent with an import: the only
+  // external_media row whose file callnotes stores itself, served at GET /calls/:id/timeline and deleted with the call.
+  const timelineKey = (callId: string) => `calls/${callId}/timeline.ndjson`;
+  async function storeTimeline(callId: string, data: Uint8Array) {
+    await storage.put(timelineKey(callId), data, "application/x-ndjson");
+    insertExternal(
+      callId,
+      [{ kind: "timeline", speaker: "", uri: `${config.publicUrl}/calls/${callId}/timeline`, content_type: "application/x-ndjson", offset_s: 0, duration_s: null, started_at: null, bytes: data.byteLength, meta: null }],
+      timelineKey(callId),
+    );
   }
 
   route("GET", "/calls", ALL, (_r, _p, key, url) => {
@@ -331,16 +475,18 @@ export function makeApp(ctx: Ctx) {
     const campaign = call.campaign_id
       ? db.query("SELECT c.id, c.name, p.id AS project_id, p.name AS project_name FROM campaigns c JOIN projects p ON p.id = c.project_id WHERE c.id = ?").get(call.campaign_id)
       : null;
-    return json({ ...call, campaign, media, call_notes: callNotes, summary: latestSummary(call.id) });
+    return json({ ...call, campaign, media, external_media: externalMedia(call.id), call_notes: callNotes, summary: latestSummary(call.id) });
   });
 
   route("PATCH", "/calls/:id", ALL, async (req, p, key) => {
     const call = callFor(p.id, key, true);
     const b = await body(req);
+    const startedAt = b.started_at === undefined ? undefined : parseInstant(b.started_at, "started_at"); // check before changing anything
     const fields = ["title", "interviewee", "company", "interviewer", "occurred_at", "notes", "user_speaker"] as const;
     for (const f of fields) {
       if (b[f] !== undefined) db.query(`UPDATE calls SET ${f} = ?, updated_at = ? WHERE id = ?`).run(strField(b[f], f), now(), call.id);
     }
+    if (startedAt !== undefined) db.query("UPDATE calls SET started_at = ?, updated_at = ? WHERE id = ?").run(startedAt, now(), call.id);
     let resummarize = false;
     if (b.campaign_id !== undefined) {
       const cid = b.campaign_id === null ? null : strField(b.campaign_id, "campaign_id") || null;
@@ -367,7 +513,12 @@ export function makeApp(ctx: Ctx) {
     const chunks = db
       .query<{ track: string; n: number }, [string]>("SELECT track, n FROM media_chunks WHERE call_id = ?")
       .all(call.id);
-    for (const k of keys) await storage.del(k.storage_key);
+    // Files callnotes stored itself (a meeting's timeline). External files' own objects are never deleted: callnotes
+    // only drops its rows (ON DELETE CASCADE), the system that owns the bucket keeps the files.
+    const stored = db
+      .query<{ storage_key: string }, [string]>("SELECT storage_key FROM external_media WHERE call_id = ? AND storage_key != ''")
+      .all(call.id);
+    for (const k of [...keys, ...stored]) await storage.del(k.storage_key);
     for (const c of chunks) await storage.del(chunkKey(call.id, c.track, c.n));
     db.transaction(() => {
       db.query("DELETE FROM segments_fts WHERE call_id = ?").run(call.id);
@@ -482,6 +633,26 @@ export function makeApp(ctx: Ctx) {
       fields = await body(req);
     }
     const source = strField(fields.source, "source") || "import";
+    // Optional with every input: external files (rows only) and the meeting's event log (stored here). Both are checked
+    // before anything is created, so a bad request leaves nothing behind.
+    const external = fields.external_media === undefined ? [] : parseExternalMedia(fields.external_media);
+    let timeline: Uint8Array | null = null;
+    if (files.timeline || fields.timeline !== undefined) {
+      if (repeated.has("timeline")) throw bad('file part "timeline" is sent more than once');
+      if (files.timeline && fields.timeline !== undefined) throw bad("send timeline once, as a file part or a text field");
+      if (files.timeline) timeline = new Uint8Array(await files.timeline.arrayBuffer());
+      else if (typeof fields.timeline === "string") timeline = new TextEncoder().encode(fields.timeline);
+      else throw bad("timeline must be NDJSON text or a file part");
+      if (!timeline.byteLength) throw bad("timeline is empty");
+      if (timeline.byteLength > MAX_TIMELINE_BYTES) throw new HttpError(413, `timeline is over ${MAX_TIMELINE_BYTES / 1024 / 1024} MB`);
+      delete files.timeline;
+    }
+    if (external.length + (timeline ? 1 : 0) > MAX_EXTERNAL_PER_CALL) throw bad(`a call has at most ${MAX_EXTERNAL_PER_CALL} external files`);
+    const created = async (c: CallRow) => {
+      insertExternal(c.id, external);
+      if (timeline) await storeTimeline(c.id, timeline);
+      return json({ ...getCall(db, c.id), external_media: externalMedia(c.id) }, 201);
+    };
 
     let call: CallRow;
     if (fields.speakers !== undefined) {
@@ -498,7 +669,7 @@ export function makeApp(ctx: Ctx) {
       }
       db.query("UPDATE calls SET status = 'transcribing' WHERE id = ?").run(call.id);
       enqueue(db, call.id, "transcribe");
-      return json(getCall(db, call.id), 201);
+      return created(call);
     }
     if (typeof fields.transcript !== "string" && files.transcript) fields.transcript = await files.transcript.text();
     if (typeof fields.transcript === "string" && fields.transcript.trim()) {
@@ -529,7 +700,36 @@ export function makeApp(ctx: Ctx) {
       db.query("UPDATE calls SET status = 'transcribing' WHERE id = ?").run(call.id);
       enqueue(db, call.id, "transcribe");
     }
-    return json(getCall(db, call.id), 201);
+    return created(call);
+  });
+
+  // External files added after the import (some finish after the audio), and removed. Same rules as other call edits.
+  route("POST", "/calls/:id/external-media", ALL, async (req, p, key) => {
+    const call = callFor(p.id, key, true);
+    const b = await body<unknown>(req);
+    const items = Array.isArray(b) ? parseExternalMedia(b, "body") : parseExternalMedia([b], "body", true);
+    if (!items.length) throw bad("send at least one external file");
+    requireExternalRoom(call.id, items.length);
+    insertExternal(call.id, items);
+    return json(externalMedia(call.id), 201);
+  });
+  route("DELETE", "/calls/:id/external-media/:mid", ALL, async (_r, p, key) => {
+    const call = callFor(p.id, key, true);
+    const row = db
+      .query<{ storage_key: string }, [string, string]>("SELECT storage_key FROM external_media WHERE id = ? AND call_id = ?")
+      .get(p.mid, call.id);
+    if (!row) throw notFound("external file not found");
+    if (row.storage_key) await storage.del(row.storage_key); // a stored timeline; external objects are left alone
+    db.query("DELETE FROM external_media WHERE id = ?").run(p.mid);
+    return json({ deleted: p.mid });
+  });
+  route("GET", "/calls/:id/timeline", READERS, async (_r, p, key) => {
+    const call = callFor(p.id, key);
+    const row = db
+      .query<{ storage_key: string }, [string]>("SELECT storage_key FROM external_media WHERE call_id = ? AND storage_key != '' AND kind = 'timeline' LIMIT 1")
+      .get(call.id);
+    if (!row) throw notFound("no timeline stored for this call");
+    return new Response(await storage.get(row.storage_key), { headers: { "Content-Type": "application/x-ndjson" } });
   });
 
   route("GET", "/calls/:id/media/:track", READERS, async (_r, p, key) => {
